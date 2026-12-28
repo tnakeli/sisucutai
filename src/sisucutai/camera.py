@@ -54,6 +54,13 @@ def preview_key(a, key):
     return key
 
 
+def tracking_video_key(cfg, a, key):
+    """Keep measured paths reusable while separating temporary NVENC projections."""
+    if a["kind"] == "gopro_max" and cfg.max_nvidia:
+        return digest(key, cfg.render_id("gopro_max"))
+    return key
+
+
 def view_map(a):
     return VIEWS if a["kind"] in SPHERICAL_KINDS else {"flat": FIT}
 
@@ -210,6 +217,10 @@ def nvidia_clip(cfg, media, path, keys, size, original, *, lens_profile="auto"):
         "lens_profile": lens_profile}
 
 
+def max_nvidia_confirmed(facts, original):
+    return facts.get("encoder") == "h264_nvenc" and (not original or facts.get("decoder") == "nvdec")
+
+
 def max_native(cfg, a, command, path, keys, times, size, original):
     """Keep the original MAX clock and attitude even when reframe360 selects LRV pixels."""
     exe = cfg.tool("reframe360_max")
@@ -239,6 +250,11 @@ def max_native(cfg, a, command, path, keys, times, size, original):
     spec["source_time_s"] = [dict(frame=f, value=(first+f)/fps, ease="linear") for f in (0, count)]
     action = ["clip", "export"] if original else ["shot", "preview"]
     options = []
+    gpu_video = cfg.max_nvidia and command == "reframe-clip"
+    if gpu_video:
+        options = ["--encoder", "nvenc"]
+        if original:
+            options += ["--decoder", "nvdec"]
     if command == "preview-reframe":
         require(times and not original and all(0 <= t <= (keys[-1]["t"]-keys[0]["t"])*1000+.01
                                               for t in times), "Invalid MAX preview times.")
@@ -265,6 +281,9 @@ def max_native(cfg, a, command, path, keys, times, size, original):
             and Path(validation.get("recording", source)) == source
             and validation.get("valid") and not facts.get("interpolated_frames"),
             "Unexpected MAX source, interpolation or output.")
+    if gpu_video:
+        require(max_nvidia_confirmed(facts, original),
+                "MAX renderer did not confirm the requested NVIDIA codecs.")
     if original:
         verified = facts.get("verification", {})
         require(quality == "original" and not facts.get("is_preview")
@@ -275,9 +294,13 @@ def max_native(cfg, a, command, path, keys, times, size, original):
         require(facts.get("is_preview") and quality in ("original", "proxy")
                 and facts.get("start_frame") == 0 and facts.get("end_frame") == count,
                 "Expected a verified MAX preview.")
-    return dict(projection=MAX_PROJECTION, reference_frame="world", decoder="software", source_quality=quality,
-                verification=facts.get("verification"), is_preview=not original,
-                warnings=facts["validation"].get("warnings", []))
+    result = dict(projection=MAX_PROJECTION, reference_frame="world", source_quality=quality,
+                  decoder="nvdec" if gpu_video and original else "software",
+                  verification=facts.get("verification"), is_preview=not original,
+                  warnings=facts["validation"].get("warnings", []))
+    if gpu_video:
+        result["encoder"] = facts["encoder"]
+    return result
 
 
 def native(cfg, a, command, path, keys, times=(), *, size=(1280, 720), original=False, lens_profile="auto"):

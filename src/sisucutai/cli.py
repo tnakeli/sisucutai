@@ -169,6 +169,7 @@ def doctor(cfg):
     from .audio import status as audio_status
     from .vision import model, usage
     versions = {}
+    max_error = None
     for name in cfg.tools:
         try:
             flag = "--version" if name.startswith("reframe360") else "-version"
@@ -178,7 +179,22 @@ def doctor(cfg):
                     run([cfg.tool(name), cmd, "--help"], 10)
             if name == "reframe360_max":
                 for action in (("recording", "inspect"), ("shot", "preview"), ("clip", "export")):
-                    run([cfg.tool(name), *action, "--help"], 10)
+                    help_text = run([cfg.tool(name), *action, "--help"], 10)
+                    if cfg.max_nvidia and action[0] != "recording":
+                        require(b"--encoder" in help_text and b"nvenc" in help_text,
+                                "Missing MAX NVENC option.")
+                        if action[0] == "clip":
+                            require(b"--decoder" in help_text and b"nvdec" in help_text,
+                                    "Missing MAX NVDEC option.")
+                if cfg.max_nvidia:
+                    ffmpeg = cfg.max_video_tool("ffmpeg")
+                    cfg.max_video_tool("ffprobe")
+                    # An encoder listed by FFmpeg can still require a newer driver.
+                    max_error = ("MAX NVENC startup failed. Check the FFmpeg build, NVIDIA GPU and driver "
+                                 "or set render.max_backend to software.")
+                    run([ffmpeg, "-nostdin", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180",
+                         "-frames:v", 1, "-c:v", "h264_nvenc", "-preset", "p6", "-f", "null", "-"], 15)
+                    max_error = None
                 require(b"GoPro MAX" in run([cfg.tool(name), "shot", "init", "--help"], 10),
                         "Select a reframe360 build with GoPro MAX support.")
             if name == "reframe360_video":
@@ -201,6 +217,7 @@ def doctor(cfg):
     return dict(config=str(cfg.path), data_root=str(cfg.root), database_dir=str(cfg.database_dir),
                 tools=cfg.tools, versions=versions, audio=audio_status(cfg),
                 gopro_max_available=flat and bool(versions.get("reframe360_max")),
+                max_backend="nvidia" if cfg.max_nvidia else "software", max_encoder_error=max_error,
                 flat_available=flat, x4_available=flat and bool(versions["reframe360"]) and
                 (not cfg.nvidia or bool(versions["reframe360_video"])),
                 free_gib=free, space_ok=free >= cfg.settings["resources"]["min_free_gib"],

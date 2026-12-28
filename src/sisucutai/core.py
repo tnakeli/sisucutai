@@ -133,7 +133,9 @@ class Config:
         self.tools["reframe360_max"] = str(maximum) if maximum and maximum.is_file() else None
         render = self.settings["render"]
         require(render["backend"] in ("software", "nvidia"), "Unknown render backend.")
+        require(render["max_backend"] in ("software", "nvidia"), "Unknown MAX render backend.")
         self.nvidia = render["backend"] == "nvidia"
+        self.max_nvidia = render["max_backend"] == "nvidia"
         if self.nvidia:
             video = (base / render["reframe360_video"]).resolve()
             self.tools["reframe360_video"] = str(video) if video.is_file() else None
@@ -162,10 +164,30 @@ class Config:
                     "-rc", "vbr", "-cq", quality, "-b:v", 0]
         return ["-c:v", "libx264", "-preset", "veryfast", "-crf", quality]
 
+    def max_inspect_id(self):
+        """Original frame inspection never uses the optional video pipeline."""
+        return digest("max-world-v1", fingerprint(Path(self.tool("reframe360_max"))))
+
+    def max_video_tool(self, name):
+        """Match the native MAX renderer's helper lookup independently of the film tools."""
+        override = os.getenv(name.upper())
+        sibling = Path(self.tool("reframe360_max")).with_name(name + ".exe")
+        if override:
+            path = override if Path(override).is_file() else shutil.which(override)
+        else:
+            path = sibling if sibling.is_file() else shutil.which(name)
+        require(path, f"MAX video renderer requires {name}.",
+                "Check the portable MAX build and its FFmpeg tools.", "TOOL_MISSING")
+        return Path(path)
+
     def render_id(self, kind):
         """Invalidate only video renders when the GPU pipeline changes."""
         if kind == "gopro_max":
-            return digest("max-world-v1", fingerprint(Path(self.tool("reframe360_max"))))
+            build = self.max_inspect_id()
+            if self.max_nvidia:
+                return digest("max-nvenc-nvdec-v1", build, fingerprint(self.max_video_tool("ffmpeg")),
+                              fingerprint(self.max_video_tool("ffprobe")))
+            return build
         if not self.nvidia:
             return "software"
         ff = Path(self.tool("ffmpeg"))

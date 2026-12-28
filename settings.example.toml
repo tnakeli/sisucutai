@@ -15,6 +15,8 @@ ffprobe = '..\reframe360\dist\ffprobe.exe'
 # Choose nvidia on a supported Windows machine with the 0.6.4 video build.
 backend = 'software'
 reframe360_video = '..\reframe360\dist\speed\reframe360.exe'
+# Native GoPro MAX clips only. The nvidia option needs a separate reframe360_max build.
+max_backend = 'software'
 
 [vision]
 # auto uses the signed-in service. With both, the agent asks once per project when Claude Code directs.

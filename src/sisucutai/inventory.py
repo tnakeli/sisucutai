@@ -387,7 +387,7 @@ def scan(cat, project, options=None, *, roots=None, verify=False, tick=None, pro
     def metadata(path, content):
         # A previous importer may have cached only the first video track for these same bytes.
         if path.suffix.lower() == ".360":
-            content = digest("max-inspect-v1", content, cfg.render_id("gopro_max"))
+            content = digest("max-inspect-v1", content, cfg.max_inspect_id())
         saved = cat.get("stream_v3", content) if library and not verify else None
         if not saved and library and not verify:
             previous = cat.get("stream_v2", content) or cat.get("stream_v1", content)

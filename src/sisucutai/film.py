@@ -37,7 +37,7 @@ def measure(cat, a, shot):
     if points is None:
         lo = max(a["range"][0], shot["source_in_ms"]-400)
         hi = min(a["range"][1]-40, shot["source_out_ms"]+400)
-        path = cache(cat.cfg)/(key+".mp4")
+        path = cache(cat.cfg)/(camera.tracking_video_key(cat.cfg, a, key)+".mp4")
         if not path.exists():
             tmp = path.with_suffix(".partial.mp4")
             keys = [dict(t=t/1000, pitch=-90, yaw=0, fov=tracking.FOV) for t in (lo, hi)]
@@ -259,7 +259,8 @@ def clips(cat, data, original=False):
         path = cache(cfg)/(key+".mp4")
         cat.put("film_progress", data["project"], dict(edit=data["edit"], revision=data["revision"],
                 original=original, shot=shot["shot_id"], count=len(data["shots"]), state="preparing"))
-        if not path.exists():
+        if not path.exists() or (a["kind"] == "gopro_max" and cfg.max_nvidia and
+                                 not camera.max_nvidia_confirmed(cat.get("clip_verification", key, {}), original)):
             tmp = path.with_suffix(".partial.mp4")
             facts = {}
             if a["kind"] in SPHERICAL_KINDS:

@@ -94,7 +94,7 @@ The `render` stage caps the bitrate for portrait films, so its file normally fit
 
 ## Optional NVIDIA rendering
 
-The example settings use software encoding. For compatible NVIDIA hardware and FFmpeg builds, edit the existing section in your local settings.
+The example settings use software encoding. [Native GoPro MAX clips](GOPRO-MAX.md#optional-nvidia-video-for-max) have their own `render.max_backend` switch. For X4, ordinary video and final film assembly on compatible NVIDIA hardware and FFmpeg builds, edit the existing section in your local settings.
 
 ```toml
 [render]

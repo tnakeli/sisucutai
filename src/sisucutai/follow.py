@@ -143,7 +143,7 @@ def proxy(cat, asset, lo, hi):
     key = camera.preview_key(asset, key)
     folder = cfg.root/"cache"/"follow"
     folder.mkdir(exist_ok=True,parents=True)
-    path = folder/(key+".mp4")
+    path = folder/(camera.tracking_video_key(cfg, asset, key)+".mp4")
     if path.exists():
         return path
     tmp = path.with_suffix(".partial.mp4")

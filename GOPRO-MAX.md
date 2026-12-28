@@ -20,11 +20,27 @@ With an LRV-capable renderer, SisuCutAI can use a verified companion for analysi
 
 Check `max_source_quality` in the film preview result or `preview.json` for each MAX shot. A value of `proxy` indicates LRV pixels and `original` indicates full-resolution input. Older cached previews can report `unknown`. Preview caches distinguish different companions while completed observations, shot scripts and original export keys remain tied to the recording. Compare fine detail and seams against the original before delivery.
 
-Use the [film stages](TRIP-EDITS.md#direct-assemble-and-review) with manual keys or tracked angles. MAX yaw is relative to the levelled initial direction of the whole recording. The native renderer uses per-frame orientation and gravity to hold the view through body motion. The camera path uses stereographic projection. Leave the lens profile on auto. Preview and export share the same shot curves and paired frame clock. SisuCutAI mixes the original stereo audio separately. Native MAX projection uses software decoding on Windows even when the final assembly uses NVIDIA.
+Use the [film stages](TRIP-EDITS.md#direct-assemble-and-review) with manual keys or tracked angles. MAX yaw is relative to the levelled initial direction of the whole recording. The native renderer uses per-frame orientation and gravity to hold the view through body motion. The camera path uses stereographic projection. Leave the lens profile on auto. Preview and export share the same shot curves and paired frame clock. SisuCutAI mixes the original stereo audio separately.
 
 For an existing test project, keep the previous revisions. Older camera-relative yaw keys include corrections for body movement. Review the subject again in the new world view and author a new script and revision. The catalogue retains the asset ID and raw scalar measurements. Projected evidence and renders have separate cache keys. The X4 jump and impact detector does not read MAX telemetry.
 
 Run `python -m pytest -q tests/test_max_import.py tests/test_max_camera.py tests/test_max_scout.py tests/test_max_providers.py` for offline adapter checks. For real footage inspect the rendered join, the fastest pan, both sides of each cut, any gravity warnings and the final sound. The film folder includes per-shot verification in `render.json`. A 4K output frame does not increase the detail captured in a narrow field of view.
+
+### Optional NVIDIA video for MAX
+
+Native MAX clips default to software. To try the [NVIDIA development build](https://github.com/tnakeli/reframe360/tree/feature/max-nvidia-pipes), keep its portable folder separate from the X4 tools. Update these keys in the existing sections of your private settings. Leave `render.backend` unchanged to keep the current X4, flat video and final film settings.
+
+```toml
+[tools]
+reframe360_max = '../reframe360/dist/max-nvidia-win64/reframe360.exe'
+
+[render]
+max_backend = 'nvidia'
+```
+
+Keep FFmpeg and FFprobe beside that executable. The renderer gives `FFMPEG` and `FFPROBE` environment overrides priority. Run `sisucutai --json doctor` and check for `max_backend` set to `nvidia` and `gopro_max_available` set to `true`. With NVIDIA selected, the check also encodes a single synthetic frame to verify driver compatibility. If startup fails, check `max_encoder_error`. Test NVDEC separately with a real MAX export.
+
+MAX preview videos use NVENC with either a verified LRV or the original. Original clip exports require both NVDEC and NVENC. Check each MAX clip in `render.json` for `decoder` set to `nvdec` and `encoder` set to `h264_nvenc`. Stills and inspection stay on software. If the renderer cannot confirm the requested codecs, the job fails. Set `max_backend = 'software'` to switch back. Changing the backend separates video caches and preserves completed analyses.
 
 ## Choose a stitched recording
 

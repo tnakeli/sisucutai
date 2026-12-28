@@ -12,7 +12,7 @@ def card(tmp_path, monkeypatch):
     cfg = Config(ROOT / "settings.example.toml")
     cfg.root = tmp_path / "data"
     cfg.tools["reframe360_max"] = "mock-max"
-    monkeypatch.setattr(cfg, "render_id", lambda kind: "mock-build-1")
+    monkeypatch.setattr(cfg, "max_inspect_id", lambda: "mock-build-1")
     cat = Catalog(cfg)
     folder = tmp_path / "card"
     folder.mkdir()
@@ -70,7 +70,7 @@ def test_max_pairs_one_original_without_sharing_legacy_probe(card, monkeypatch):
     assert not inv["summary"]["unresolved"] and inv["summary"]["duplicates"] == 1
     assert not inventory.import_questions(inv["assets"], {})
     assert scan()["id"] == inv["id"] and len(calls) == 1
-    monkeypatch.setattr(cat.cfg, "render_id", lambda kind: "mock-build-2")
+    monkeypatch.setattr(cat.cfg, "max_inspect_id", lambda: "mock-build-2")
     assert scan()["id"] == inv["id"] and len(calls) == 2
     assert scan(verify=True)["id"] == inv["id"] and len(calls) == 3
     assert not list(cat.cfg.root.rglob("*.jpg"))
