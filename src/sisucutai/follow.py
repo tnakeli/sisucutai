@@ -5,7 +5,7 @@ import cv2
 import numpy as np
 
 from . import adaptive, camera, recap, tracking
-from .core import digest, require
+from .core import SPHERICAL_KINDS, digest, require
 
 SIDE = tracking.SIDE
 
@@ -19,7 +19,7 @@ def anchors(cat, asset, shot):
         t = lo+round(1000*guide.get("offset_s", 0))
         left, top, right, bottom = guide["box"]
         require(lo <= t < hi and 0 <= left < right <= 1000 and 0 <= top < bottom <= 1000
-                and (view in camera.view_map(asset) or view=="down" and asset["kind"] in ("x4", "equirect")),
+                and (view in camera.view_map(asset) or view=="down" and asset["kind"] in SPHERICAL_KINDS),
                 "Invalid seed time, view or box in thousandths.")
         return [dict(t=t, view=view, box=guide["box"], confidence=1, visibility=1, subject="manual")]
     terms = guide.get("target","").lower().replace("_"," ").split()
@@ -139,14 +139,15 @@ def track_forward(frames, seeds):
 def proxy(cat, asset, lo, hi):
     """Reuse the same local tracking video for new crops and alternative targets."""
     cfg = cat.cfg
-    key = digest("follow-1",recap.signal_key(asset),lo,hi,SIDE,tracking.FOV)
+    key = digest("follow-1",recap.visual_key(asset),lo,hi,SIDE,tracking.FOV)
+    key = camera.preview_key(asset, key)
     folder = cfg.root/"cache"/"follow"
     folder.mkdir(exist_ok=True,parents=True)
     path = folder/(key+".mp4")
     if path.exists():
         return path
     tmp = path.with_suffix(".partial.mp4")
-    if asset["kind"] in ("x4", "equirect"):
+    if asset["kind"] in SPHERICAL_KINDS:
         keys = [dict(t=t/1000,pitch=-90,yaw=0,fov=tracking.FOV) for t in (lo,hi)]
         camera.native(cfg,asset,"reframe-clip",tmp,keys,size=(SIDE,SIDE))
     else:
@@ -185,13 +186,14 @@ def angles(hit):
 
 def measure(cat,asset,shot,seeds):
     lo,hi = shot["source_in_ms"],shot["source_out_ms"]
-    key = digest("subject-2",recap.signal_key(asset),lo,hi,seeds)
+    key = digest("subject-2",recap.visual_key(asset),lo,hi,seeds)
+    key = camera.preview_key(asset, key)
     saved = cat.get("follow_track",key)
     if saved is not None:
         return saved
     path = proxy(cat,asset,lo,hi)
     # Prefer the connected body over a partial horizon tile for close snow selfies.
-    snow = asset["kind"] in ("x4", "equirect") and all(s.get("mount")=="selfie" and "skier" in s["subject"].lower() and
+    snow = asset["kind"] in SPHERICAL_KINDS and all(s.get("mount")=="selfie" and "skier" in s["subject"].lower() and
             ("ski" in s.get("activity","") or s.get("depth") or s.get("spray")) for s in seeds)
     samples = []
     if snow:
@@ -204,7 +206,7 @@ def measure(cat,asset,shot,seeds):
     if len(samples) < 3:
         gray = ((t,cv2.cvtColor(im,cv2.COLOR_BGR2GRAY)) for t,im in frames(path,lo,hi))
         samples = list(follow(gray,seeds))
-        if asset["kind"] in ("x4", "equirect"):
+        if asset["kind"] in SPHERICAL_KINDS:
             samples = [angles(s) for s in samples]
         snow = False
     require(samples, "Target could not be located.", "Choose another seed or trim.")
@@ -312,7 +314,7 @@ def direct(cat,asset,shot,portrait,wider=False):
     gap = int(max(np.diff([lo,*[s[0] for s in samples],hi])))
     review = dict(target=seeds[0]["subject"], anchors=len(seeds), largest_gap_ms=gap,
                   method="snow" if data["snow"] else "template", review=gap>550)
-    if asset["kind"] in ("x4", "equirect"):
+    if asset["kind"] in SPHERICAL_KINDS:
         keys, facts = spherical(samples,times,portrait,data["snow"])
         review.update(facts)
         review["review"] |= facts["estimated_clipping"]>.05

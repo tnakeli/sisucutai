@@ -6,7 +6,7 @@ import tempfile
 from PIL import Image
 
 from . import camera, scout
-from .core import load, publish, require
+from .core import SPHERICAL_KINDS, load, publish, require
 
 
 def event(cat, a, c, path, track=None):
@@ -33,7 +33,7 @@ def event(cat, a, c, path, track=None):
         keys = tracking.path(track, x, z+1, y)
         if keys:
             view = tracking.describe(track, y)["mode"]
-            shot = dict(kind="x4", source_in_ms=x, keyframes=keys, ease="linear")
+            shot = dict(kind=a["kind"], source_in_ms=x, keyframes=keys, ease="linear")
             camera.native(cat.cfg, a, "preview-reframe", path, camera.recording_times(shot),
                           [t-x for t in times])
             with Image.open(path) as sheet:
@@ -87,7 +87,7 @@ def preview(cat, project, plan, folder):
             start, end = s["source_in_ms"], s["source_out_ms"]
             offsets = camera.offsets(s)
             info = dict(shot_id=s["shot_id"], kind=s["kind"], offsets_ms=offsets, files=[])
-            if s["kind"] in ("x4", "equirect"):
+            if s["kind"] in SPHERICAL_KINDS:
                 keys = camera.recording_times(s)
                 info.update(yaw_steps=camera.yaw_steps(s), grade="rec709", facts=[])
                 for cmd in ("inspect-sphere", "preview-reframe"):
@@ -224,7 +224,7 @@ if(b){player.pause();player.currentTime=Number(b.dataset.time)}})</script>""")
         for moment in c.get("context", []):
             chunks.append(f'<p>{safe(moment["phase"]).title()} · {moment["time_ms"]/1000:.3f}s · '
                           f'{safe(moment["evidence"])}</p>')
-        if c["kind"] in ("x4", "equirect"):
+        if c["kind"] in SPHERICAL_KINDS:
             chunks.append(picture(cid+"-views.jpg", "Same instant, different directions"))
         alternatives = ", ".join(f"{h['peak_ms']/1000:g}s ({safe(h['view'])}, {h['score']:.2f})"
                                  for h in c["alternatives"])

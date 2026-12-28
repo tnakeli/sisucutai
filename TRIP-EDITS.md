@@ -51,7 +51,7 @@ The JSON script binds a numbered source list to its manifest digest. Each cut gi
 | `flat` | Use FFmpeg with upright fit and deliberate padding. |
 | `track` | Follow the focal subject on spherical or ordinary footage. Supply a [target or manual box](EDITING-TOOLS.md#following-a-subject). Inspect the preview for gaps, identity changes and clipping. |
 
-X4 yaw uses the world reference. A stitched MP4 uses the orientation of its exported panorama.
+X4 and [native GoPro MAX](GOPRO-MAX.md#native-gopro-max-56k) yaw use the world reference. A stitched MP4 uses the orientation of its exported panorama.
 
 For `route` and `selfie`, supply an empty guide or `[yaw, pitch, horizontal FOV]` with an optional fourth value for maximum yaw deviation from the guide. Tracking still needs usable measurements. Inspect each preview before accepting the camera path. Both formats can share physical measurements for the same source interval and tracking method.
 

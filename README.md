@@ -73,7 +73,8 @@ Edit `..\sisucutai-data\settings.local.toml` for tool paths and privacy settings
 |---|---|
 | Offline demo, indexing and local catalogue | No model account required. The demo uses FFmpeg test patterns. |
 | X4 footage | A compatible Windows build of [reframe360](https://github.com/rippe77/reframe360) and matching INSV/LRV pairs. Set the executable paths in `settings.local.toml`. See the [adapter versions](TRIP-EDITS.md#optional-nvidia-rendering). |
-| 360° MP4 footage | A stitched, monoscopic 2:1 equirectangular panorama and FFmpeg with the `v360` filter. Examples include full-sphere GoPro MAX and Insta360 Studio exports. Export native GoPro `.360` files to MP4 first. |
+| GoPro MAX 5.6K originals | Set `tools.reframe360_max` to the [MAX-capable build](GOPRO-MAX.md#native-gopro-max-56k). Check `gopro_max_available` in `doctor`. Keep the optional matching `.LRV` beside the `.360` for analysis and previews. The original supplies telemetry, audio and final video. |
+| 360° MP4 footage | A stitched, monoscopic 2:1 equirectangular panorama and FFmpeg with the `v360` filter. Examples include full-sphere GoPro MAX and Insta360 Studio exports. |
 | Adaptive visual analysis | Codex CLI, ChatGPT sign-in, access to the configured vision models and [explicit opt-in](USAGE.md#cloud-analysis). Model availability and usage limits depend on your account. |
 | Local transcription and sound events | Run `.\scripts\setup.ps1 -Audio` to download the optional dependencies and model files. |
 | NVIDIA acceleration | A compatible GPU, drivers, FFmpeg and [video adapter configuration](TRIP-EDITS.md#optional-nvidia-rendering). Software encoding is the default. |

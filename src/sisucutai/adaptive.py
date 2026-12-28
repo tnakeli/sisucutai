@@ -9,7 +9,7 @@ import numpy as np
 from PIL import Image
 
 from . import audio, camera, luna, luna_worker, moments, recap, recording_context, revisions, story, tiered, viewpoint
-from .core import ROOT, ScoutError, digest, publish, require
+from .core import ROOT, SPHERICAL_KINDS, ScoutError, digest, publish, require
 
 PROMPT = (ROOT/"templates/adaptive-prompt.txt").read_text(encoding="utf-8-sig")
 STEP = 250
@@ -50,7 +50,7 @@ def schema(kind, count):
 
 def independent_signature(a):
     kind = a["kind"]
-    return digest("adaptive-1", recap.signal_key(a), recap.FOV, PROMPT, recap.LAYOUT[kind],
+    return digest("adaptive-1", recap.visual_key(a), recap.FOV, PROMPT, recap.LAYOUT[kind],
                   schema(kind, luna.LIMIT), luna.MODEL, luna.EFFORT)
 
 
@@ -87,7 +87,7 @@ def signature(a):
 
 def combined_policy(kind):
     return digest("combined-1", luna.MODEL, BASE_EFFORT, PROMPT, TURN, FRAMING,
-                  tiered.PANELS if kind in ("x4", "equirect") else recap.LAYOUT[kind],
+                  tiered.PANELS if kind in SPHERICAL_KINDS else recap.LAYOUT[kind],
                   conversation_schema(kind,luna.LIMIT,combined=True), recording_context.GUIDANCE)
 
 
@@ -102,7 +102,7 @@ def observe(images, kind, times, stage, thread, client, profile=None):
         images = [tiered.sheet(im) for im in images]
     else:
         layout = recap.LAYOUT[kind]
-        if combined and kind in ("x4", "equirect"):
+        if combined and kind in SPHERICAL_KINDS:
             layout = tiered.PANELS
             images = [tiered.sheet(im) for im in images]
         prompt = PROMPT.format(count=n, layout=layout) + TURN.format(times=times, stage=stage)

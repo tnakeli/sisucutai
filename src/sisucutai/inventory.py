@@ -1,15 +1,17 @@
 """Source discovery, bounded coverage and proxy clock verification."""
 import hashlib
 from datetime import datetime
+import json
 import os
 from pathlib import Path
 import re
 import stat
+import tempfile
 from fractions import Fraction
 
 import numpy as np
 
-from .core import ScoutError, digest, fingerprint, publish, require
+from .core import ScoutError, digest, fingerprint, publish, require, run
 
 
 def register(cat, project, source):
@@ -104,6 +106,30 @@ def stitched_timing(cfg, path, media):
     media["duration_ms"] = round(1000 * (pts + (float(last.get("duration_time", 0)) or 1 / rate)))
 
 
+def inspect_max(cfg, path, media, streams, videos):
+    """Verify a real projection and use only frames present on both MAX strips."""
+    gpmd = [s["index"] for s in streams if s["codec_type"] == "data" and s.get("codec_tag_string") == "gpmd"]
+    require(len(videos) == 2 and len(gpmd) == 1, "Expected two GoPro MAX strips and one GPMF track.")
+    with tempfile.TemporaryDirectory(dir=cfg.root) as tmp:
+        sheet = Path(tmp) / "inspect.jpg"
+        result = json.loads(run([cfg.tool("reframe360_max"), "recording", "inspect", path,
+                                 "--original", "--frames", 0, "-o", sheet]))
+        require(sheet.is_file() and sheet.stat().st_size and isinstance(result, dict)
+                and result.get("camera") == "GoPro MAX" and result.get("looked_at") == str(path)
+                and result.get("shown_frames") == [0], "Unexpected GoPro MAX inspection result.")
+    # Native inspection reports seconds and fps rounded to hundredths. Keep the exact video clock.
+    frames = result["frame_count"]
+    rate = Fraction(media["frame_rate"])
+    require(type(frames) is int and frames > 0 and frames == min(int(s["nb_frames"]) for s in videos)
+            and all(type(result[k]) in (int, float) for k in ("frames_per_second", "seconds"))
+            and abs(float(rate) - result["frames_per_second"]) <= .0051
+            and abs(float(frames / rate) - result["seconds"]) <= .0051,
+            "GoPro MAX video timing disagrees with native inspection.")
+    media.update(duration_ms=round(1000 * frames / rate), paired_frames=frames, spherical=True,
+                 equirect=False, second_video_index=videos[1]["index"], gravity_track=gpmd[0],
+                 mapping={"verified": True, "projection": "gopro_eac"})
+
+
 def inspect(cfg, path):
     info = cfg.probe(path)
     videos = [s for s in info["streams"] if s["codec_type"] == "video"
@@ -135,7 +161,9 @@ def inspect(cfg, path):
                                            for d in v.get("side_data_list", [])),
                 audio={k: audio.get(k) for k in ("sample_rate", "channels", "channel_layout", "start_time")}
                 if audio else None)
-    if path.suffix.lower() == ".mp4" and panorama_layout(media):
+    if path.suffix.lower() == ".360":
+        inspect_max(cfg, path, media, info["streams"], videos)
+    elif path.suffix.lower() == ".mp4" and panorama_layout(media):
         media["nb_frames"] = v.get("nb_frames", 0)
         if media["equirect"]:
             stitched_timing(cfg, path, media)
@@ -331,8 +359,11 @@ def scan(cat, project, options=None, *, roots=None, verify=False, tick=None, pro
     choices, requested = projection_choices(previous, projections)
     paths = {path: root for root in roots for path in files(root)}
     proxies = {p for p in paths if p.suffix.lower() == ".lrv"}
+    # Keep optional MAX companions out of mandatory X4 pairing and clock alignment.
+    max_originals = {(p.parent, p.stem.casefold()) for p in paths if p.suffix.lower() == ".360"}
+    companions = {p for p in proxies if (p.parent, p.stem.casefold()) in max_originals}
     pairs_by_key = {}
-    for proxy in sorted(proxies):
+    for proxy in sorted(proxies - companions):
         if pair_key(proxy):
             pairs_by_key.setdefault(pair_key(proxy), []).append(proxy)
     assets, ranges, problems, used, seen, identities = {}, {}, [], set(), set(), set()
@@ -354,6 +385,9 @@ def scan(cat, project, options=None, *, roots=None, verify=False, tick=None, pro
         return content
 
     def metadata(path, content):
+        # A previous importer may have cached only the first video track for these same bytes.
+        if path.suffix.lower() == ".360":
+            content = digest("max-inspect-v1", content, cfg.render_id("gopro_max"))
         saved = cat.get("stream_v3", content) if library and not verify else None
         if not saved and library and not verify:
             previous = cat.get("stream_v2", content) or cat.get("stream_v1", content)
@@ -383,13 +417,10 @@ def scan(cat, project, options=None, *, roots=None, verify=False, tick=None, pro
         opt = options.get(rel, {})
         require(isinstance(opt, dict) and set(opt) <= {"kind", "range"}, "Invalid scan options.")
         ext = path.suffix.lower()
-        kind = opt.get("kind", "x4" if ext == ".insv" else "flat")
-        require(kind in ("x4", "flat") and (kind == "x4") == (ext == ".insv"),
-                "Only INSV originals may use X4 projection. Never force a lens stream to flat.")
-        if ext not in (".insv", ".mov", ".mp4"):
-            reason = ("Export the GoPro MAX recording as a stitched equirectangular MP4."
-                      if ext == ".360" else "Unsupported container.")
-            issue(digest(rel)[:12], reason)
+        kind = {".insv": "x4", ".360": "gopro_max"}.get(ext, "flat")
+        require(opt.get("kind", kind) == kind, "Use the native camera type for .insv and .360 originals.")
+        if ext not in (".insv", ".360", ".mov", ".mp4"):
+            issue(digest(rel)[:12], "Unsupported container.")
             continue
         content = identify(path)
         key = kind + "-" + content[:20]
@@ -415,6 +446,16 @@ def scan(cat, project, options=None, *, roots=None, verify=False, tick=None, pro
             if kind == "flat":
                 require(not a["spherical"] and (len(a["layout"]) == 1 or opt.get("kind") == "flat"),
                         "Ambiguous streams or spherical metadata. Inspect before overriding a multi-track file.")
+            elif kind == "gopro_max":
+                siblings = {path.with_suffix(".LRV"), path.with_suffix(".lrv")} & companions
+                if len(siblings) == 1:
+                    sibling = siblings.pop()
+                    # The renderer verifies the pair before using any proxy pixels. A missing
+                    # or unreadable companion must never disqualify an intact original.
+                    try:
+                        a["max_lrv"] = dict(path=str(sibling), quick=fingerprint(sibling), sha256=identify(sibling))
+                    except (OSError, ScoutError):
+                        pass
             elif kind == "x4":
                 pairs = pairs_by_key.get(pair_key(path), [])
                 used.update(pairs)
@@ -436,7 +477,7 @@ def scan(cat, project, options=None, *, roots=None, verify=False, tick=None, pro
                 ranges[key] = opt["range"]
         except (ScoutError, ValueError, KeyError, ZeroDivisionError) as exc:
             issue(key, str(exc) if isinstance(exc, ScoutError) else "Invalid stream metadata.")
-    for p in set(proxies) - used:
+    for p in proxies - companions - used:
         issue(digest(p.relative_to(paths[p]).as_posix())[:12], "Orphan LRV.")
     require(requested <= {a["sha256"] for a in assets.values() if "projection_choice" in a},
             "The selected MP4 changed, disappeared or is no longer eligible.", "Import again before choosing a projection.")
@@ -461,7 +502,7 @@ def scan(cat, project, options=None, *, roots=None, verify=False, tick=None, pro
                 issue(k, str(exc))
                 problems[-1]["mapping"] = cat.get("sync", sync_key)
                 del assets[k]
-    safe = [{k: v for k, v in a.items() if k not in ("path", "proxy", "quick", "creation_time")}
+    safe = [{k: v for k, v in a.items() if k not in ("path", "proxy", "max_lrv", "quick", "creation_time")}
             for a in assets.values()]
     summary = dict(asset_count=len(assets), kinds=[a["kind"] for a in safe], coverage=safe,
                    covered_ms=sum(a["range"][1]-a["range"][0] for a in safe),

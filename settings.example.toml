@@ -5,6 +5,8 @@ data_root = '.vs-data'
 profiles_dir = 'profiles'
 
 [tools]
+# Optional path to a reframe360 build with native MAX 5.6K support.
+reframe360_max = ''
 reframe360 = '..\reframe360\dist\reframe360.exe'
 ffmpeg = '..\reframe360\dist\ffmpeg.exe'
 ffprobe = '..\reframe360\dist\ffprobe.exe'

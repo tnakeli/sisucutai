@@ -7,7 +7,7 @@ import numpy as np
 from PIL import Image
 
 from . import camera, evidence, inventory
-from .core import ScoutError, digest, load, publish, require, retain_review
+from .core import SPHERICAL_KINDS, ScoutError, digest, load, publish, require, retain_review
 
 
 def frame_index(ms):
@@ -39,7 +39,7 @@ def segment(cfg, a, shot, path, frames, tmp):
     start = shot["source_in_ms"]/1000
     seconds = (shot["source_out_ms"]-shot["source_in_ms"])/1000
     audio_source = a
-    if a["kind"] in ("x4", "equirect"):
+    if a["kind"] in SPHERICAL_KINDS:
         proxy = tmp/"projected.mp4"
         camera.native(cfg, a, "reframe-clip", proxy, camera.recording_times(shot))
         video = inventory.inspect(cfg, proxy)
@@ -75,7 +75,7 @@ def segment(cfg, a, shot, path, frames, tmp):
            "-color_trc", "bt709", "-colorspace", "bt709", "-c:a", "pcm_s16le", "-n", path)
     streams(cfg, path, frames, False)
     return dict(padding_xy=padding, expected_silence=not audio_source["audio"], frames=frames,
-                grade="rec709" if a["kind"] in ("x4", "equirect") else "SDR")
+                grade="rec709" if a["kind"] in SPHERICAL_KINDS else "SDR")
 
 
 def draft(cat, project, plan, folder):
@@ -97,8 +97,9 @@ def draft(cat, project, plan, folder):
                      {k:s.get(k) for k in ("kind","source_in_ms","source_out_ms","keyframes","ease","framing")})
         if a["kind"] == "equirect":
             key = digest(key, camera.EQUIRECT_PROJECTION)
-        if cfg.nvidia:
-            key = digest(key, cfg.render_id(a["kind"]), cfg.render_id("flat"))
+        if cfg.nvidia or a["kind"] == "gopro_max":
+            key = digest(camera.projection_key(a, key), cfg.render_id(a["kind"]), cfg.render_id("flat"))
+        key = camera.preview_key(a, key)
         path = cache/(key+".mov")
         info = cat.get("segment", key)
         reused = path.is_file() and bool(info)
