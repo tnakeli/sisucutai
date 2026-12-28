@@ -4,7 +4,7 @@ import numpy as np
 from PIL import Image
 
 from . import camera, music, recap, tracking, follow
-from .core import ScoutError, digest, identifier, load, publish, require
+from .core import SPHERICAL_KINDS, ScoutError, digest, identifier, load, publish, require
 
 SIZES = {"16:9": (3840, 2160), "9:16": (2160, 3840)}
 HD = {"16:9": (1920, 1080), "9:16": (1080, 1920)}
@@ -23,8 +23,10 @@ def cache(cfg):
 
 
 def path_for(a, shot):
-    return digest(a["sha256"], a.get("proxy", {}).get("sha256"), shot["source_in_ms"],
-                  shot["source_out_ms"], shot["mode"], tracking.FOV, tracking.SIDE, "path1")
+    """Share the exact measurement key with tracking-gap checks in cutcheck."""
+    key = digest(a["sha256"], a.get("proxy", {}).get("sha256"), shot["source_in_ms"],
+                 shot["source_out_ms"], shot["mode"], tracking.FOV, tracking.SIDE, "path1")
+    return camera.preview_key(a, camera.projection_key(a, key))
 
 
 def measure(cat, a, shot):
@@ -129,7 +131,7 @@ def compile_shots(inv, script):
         require(a["range"][0] <= lo and hi <= a["range"][1] and length >= 200,
                 f"Invalid trim on shot {i}.")
         require((mode in ("flat","track") and a["kind"] == "flat") or
-                (mode in ("keys","route","selfie","track") and a["kind"] in ("x4", "equirect") and a["mapping"]["verified"]),
+                (mode in ("keys","route","selfie","track") and a["kind"] in SPHERICAL_KINDS and a["mapping"]["verified"]),
                 "Camera and source mismatch.")
         require(all(s["asset_id"] != a["asset_id"] or hi <= s["source_in_ms"] or lo >= s["source_out_ms"]
                     for s in shots), "Repeated source frames in edit.")
@@ -182,7 +184,7 @@ def plan(cat, project, script, edit, revision):
         expand = bool(wider.intersection(shot.get("feedback_ids", [])))
         if shot["mode"] == "track":
             follow.direct(cat, a, shot, portrait, expand)
-            if shot["kind"] in ("x4", "equirect") and expand:
+            if shot["kind"] in SPHERICAL_KINDS and expand:
                 for key in shot["keyframes"]:
                     key["fov"] = min(300, round(key["fov"] * 1.12, 2))
             continue
@@ -225,7 +227,7 @@ def clips(cat, data, original=False):
     engines = {kind:cfg.render_id(kind) for kind in {s["kind"] for s in data["shots"]}}
     # A matrix change on the concat input resets the final FFmpeg filter graph.
     # Match flat sources to the tagged spherical clips in mixed deliveries.
-    match_colour = original and "equirect" in engines
+    match_colour = original and bool({"equirect", "gopro_max"}.intersection(engines))
     for shot in data["shots"]:
         a = inv["assets"][shot["asset_id"]]
         length = (shot["source_out_ms"]-shot["source_in_ms"])/1000
@@ -243,15 +245,17 @@ def clips(cat, data, original=False):
             key = digest(key, "flat-rec709-1")
         if a["kind"] == "equirect":
             key = digest(key, camera.EQUIRECT_PROJECTION)
-        if cfg.nvidia:
-            key = digest(key, engines[a["kind"]])
+        if cfg.nvidia or a["kind"] == "gopro_max":
+            key = digest(camera.projection_key(a, key), engines[a["kind"]])
+        if not original:
+            key = camera.preview_key(a, key)
         path = cache(cfg)/(key+".mp4")
         cat.put("film_progress", data["project"], dict(edit=data["edit"], revision=data["revision"],
                 original=original, shot=shot["shot_id"], count=len(data["shots"]), state="preparing"))
         if not path.exists():
             tmp = path.with_suffix(".partial.mp4")
             facts = {}
-            if a["kind"] in ("x4", "equirect"):
+            if a["kind"] in SPHERICAL_KINDS:
                 facts = camera.native(cfg, a, "reframe-clip", tmp, camera.recording_times(shot),
                                       size=size, original=original, lens_profile=profile)
             else:
@@ -266,7 +270,7 @@ def clips(cat, data, original=False):
             stream = next(s for s in cfg.probe(tmp)["streams"] if s["codec_type"] == "video")
             require(abs(float(stream["duration"])-length) < .09, "Wrong native duration.")
             require(not original or (stream["width"],stream["height"]) == size, "Original dimensions mismatch.")
-            if cfg.nvidia:
+            if cfg.nvidia or a["kind"] == "gopro_max":
                 cat.put("clip_verification", key, facts)
             tmp.replace(path)
         result.append(path)
@@ -289,7 +293,11 @@ def sheet(images, labels, portrait, folder, prefix):
 
 def preview(cat, data, folder):
     images, labels = [], []
+    max_sources = {}
     for path,s in zip(clips(cat, data), data["shots"], strict=True):
+        if s["kind"] == "gopro_max":
+            facts = cat.get("clip_verification", path.stem, {})
+            max_sources[s["shot_id"]] = facts.get("source_quality", "unknown")
         with tracking.video(path) as cap:
             length = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
             n = 6 if data["script"]["aspect"] == "9:16" else 5
@@ -304,7 +312,8 @@ def preview(cat, data, folder):
     paths = sheet(images, labels, data["script"]["aspect"] == "9:16", folder, "preview")
     from . import cutcheck
     checks = cutcheck.summary(cat, data)
-    publish(folder/"preview.json", dict(paths=paths, plan=digest(data), checks=checks))
+    sources = {"max_source_quality": max_sources} if max_sources else {}
+    publish(folder/"preview.json", dict(paths=paths, plan=digest(data), checks=checks, **sources))
     return dict(previews=paths, checks=checks, tracking={s["shot_id"]:s["tracking"] for s in data["shots"] if "tracking" in s},
                 review=[s["shot_id"] for s in data["shots"] if s.get("framing_review")
-                        or s.get("tracking",{}).get("review")])
+                        or s.get("tracking",{}).get("review")], **sources)

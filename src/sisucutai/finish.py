@@ -279,8 +279,8 @@ def render(cat, data, folder):
     limit, cap = budget(cfg, script, seconds, size[1] > size[0])
     audio = mix(cat, data, folder)
     sources = film.clips(cat, data, original=True)
-    if cfg.nvidia:
-        publish(folder/"render.json", dict(encoder="h264_nvenc", decoder="nvdec",
+    if cfg.nvidia or any(s.get("kind") == "gopro_max" for s in data["shots"]):
+        publish(folder/"render.json", dict(encoder=cfg.encode_args()[1], decoder="nvdec" if cfg.nvidia else "software",
                 clips=[dict(shot=shot["shot_id"], cache=path.stem,
                             **cat.get("clip_verification", path.stem, {}))
                        for shot,path in zip(data["shots"], sources, strict=True)]))

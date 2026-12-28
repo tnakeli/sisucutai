@@ -1,6 +1,32 @@
-# 360° MP4 | GoPro MAX, Insta360 and other cameras
+# GoPro MAX originals and 360° MP4 panoramas
 
-## Choose a recording
+## Native GoPro MAX 5.6K
+
+The experimental native adapter reads a camera-original `.360` file with two 4096 × 1344 HEVC strips and GPMF metadata. It calls a [MAX-enabled reframe360 build](https://github.com/tnakeli/reframe360/tree/main). See the [renderer requirements](https://github.com/tnakeli/reframe360/blob/main/docs/GOPRO-MAX.md) for supported clocks, colour, sensor data and restrictions. The original works on its own.
+
+Set this key under the existing `[tools]` section of your private TOML file. Paths are relative to that file. Keep the existing X4 and FFmpeg settings.
+
+```toml
+reframe360_max = '../reframe360/dist/max-win64/reframe360.exe'
+```
+
+Run `sisucutai --json doctor` and check `gopro_max_available`. The MAX fork and the X4 adapter have different command interfaces. An upstream version number alone cannot confirm MAX support. Use the import commands below and check for one `gopro_max` asset per original. The importer validates a real frame, the recording identity and the paired duration. A missing renderer or unsupported layout appears in `unresolved`. The editor only needs to answer the MP4 projection and X4 lens questions for those other types of recordings.
+
+### Optional MAX preview file
+
+Keep the camera's `.LRV` or `.lrv` file beside the original, for example `GS010001.LRV` and `GS010001.360`. Run the usual `index` for a library or `scan` for a pilot after adding or replacing a companion. The pair counts as one recording. The original determines its asset ID. The companion fingerprint stays in the private catalogue.
+
+With an LRV-capable renderer, SisuCutAI can use a verified companion for analysis views, tracking projections, preview sheets and draft clips. The renderer applies the MAX proxy's own geometry and checks pairing and timing before use. A missing, ambiguous, changed or incompatible companion falls back to the original. The importer always verifies an original frame. Timing, telemetry, raw motion and contrast measurements, audio, detailed sphere inspection and final film export use the `.360`.
+
+Check `max_source_quality` in the film preview result or `preview.json` for each MAX shot. A value of `proxy` indicates LRV pixels and `original` indicates full-resolution input. Older cached previews can report `unknown`. Preview caches distinguish different companions while completed observations, shot scripts and original export keys remain tied to the recording. Compare fine detail and seams against the original before delivery.
+
+Use the [film stages](TRIP-EDITS.md#direct-assemble-and-review) with manual keys or tracked angles. MAX yaw is relative to the levelled initial direction of the whole recording. The native renderer uses per-frame orientation and gravity to hold the view through body motion. The camera path uses stereographic projection. Leave the lens profile on auto. Preview and export share the same shot curves and paired frame clock. SisuCutAI mixes the original stereo audio separately. Native MAX projection uses software decoding on Windows even when the final assembly uses NVIDIA.
+
+For an existing test project, keep the previous revisions. Older camera-relative yaw keys include corrections for body movement. Review the subject again in the new world view and author a new script and revision. The catalogue retains the asset ID and raw scalar measurements. Projected evidence and renders have separate cache keys. The X4 jump and impact detector does not read MAX telemetry.
+
+Run `python -m pytest -q tests/test_max_import.py tests/test_max_camera.py tests/test_max_scout.py tests/test_max_providers.py` for offline adapter checks. For real footage inspect the rendered join, the fastest pan, both sides of each cut, any gravity warnings and the final sound. The film folder includes per-shot verification in `render.json`. A 4K output frame does not increase the detail captured in a narrow field of view.
+
+## Choose a stitched recording
 
 Use a stitched, upright, monoscopic **2:1 MP4** that covers the entire sphere in equirectangular projection. The catalogue calls it `equirect`. A 2:1 frame size alone cannot identify a sphere. A flat export has already discarded the other directions. In [Insta360 Studio](https://onlinemanual.insta360.com/studio/en-us/operation-guide/file-management/instructions-for-vr-panoramic-video-editing-and-export), choose **2:1 (360° Panorama)** on the Project page and export an SDR MP4. Apply stitching and any desired stabilisation before export.
 

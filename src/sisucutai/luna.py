@@ -12,7 +12,7 @@ import uuid
 
 import jsonschema
 
-from .core import ROOT, ScoutError, digest, require
+from .core import ROOT, SPHERICAL_KINDS, ScoutError, digest, require
 from .vision import SCHEMA, validate
 
 MODEL = "gpt-6-luna"
@@ -134,7 +134,7 @@ def parse(output, shape, views):
 def request(images, kind, views, context=None, *, send=None):
     """Only RGB pixels and the fixed prompt cross the media boundary."""
     # Reuse the four-view layout without changing the existing inference cache key.
-    if kind == "equirect":
+    if kind in SPHERICAL_KINDS:
         kind = "x4"
     count = len(images)
     require(1 <= count <= LIMIT and kind in LAYOUT, "Invalid image batch.")

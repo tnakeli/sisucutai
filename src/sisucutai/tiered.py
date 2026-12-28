@@ -4,7 +4,7 @@ import re
 from PIL import Image, ImageDraw
 
 from . import luna, story, viewpoint
-from .core import digest, require
+from .core import SPHERICAL_KINDS, digest, require
 
 EFFORT = {"camera": "medium", "verify": "high", "transition": "high"}
 PANELS = """Each JPEG is ONE instant. The four horizon rectangles are separated and labelled above each image.
@@ -199,7 +199,7 @@ def groups(rows, history, kind):
     yield from missing_groups("verify",difficult(rows))
     for group in transitions(rows,history):
         yield "transition",group
-    if kind in ("x4", "equirect"):
+    if kind in SPHERICAL_KINDS:
         yield from missing_groups("camera",[s["t"] for s in rows if "framing_confidence" not in s])
 
 
@@ -213,7 +213,7 @@ def combine(base, reviews, kind):
             for update in review["items"]:
                 item = by_time[update["t"]]
                 if stage in ("verify","transition"):
-                    keep_framing = kind in ("x4", "equirect") or "framing_confidence" in item
+                    keep_framing = kind in SPHERICAL_KINDS or "framing_confidence" in item
                     excluded = {"slot","mount","view","box","subject"} if keep_framing else {"slot"}
                     item.update({k:v for k,v in update.items() if k not in excluded})
                     item["verified_by"] = "high"

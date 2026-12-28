@@ -6,13 +6,21 @@ import time
 import numpy as np
 
 from . import camera, providers
-from .core import ScoutError, digest, identifier, load, require
+from .core import SPHERICAL_KINDS, ScoutError, digest, identifier, load, require
 from .inventory import pcm, projection_question
 from .vision import Vision, usage
 
 
 def midpoints(lo, hi, step=2000):
     return [(t + min(hi, t+step)) // 2 for t in range(lo, hi, step)]
+
+
+def max_measurement_args(media, lo, hi, filters):
+    """Include both MAX strips in scalar changes. Only the native renderer creates views."""
+    tracks = f"[0:{media['video_index']}][0:{media['second_video_index']}]"
+    return ["-ss", lo/1000, "-noautorotate", "-i", media["path"], "-t", (hi-lo)/1000,
+            "-filter_complex", f"{tracks}vstack=shortest=1,{filters}[stats]",
+            "-map", "[stats]", "-f", "rawvideo", "-"]
 
 
 def measures(cat, a):
@@ -31,9 +39,13 @@ def measures(cat, a):
             result.extend(part)
         cat.put("metrics", key, result)
         return result
-    raw = cat.cfg.ff("-ss", max(0, lo/1000 + media["start_s"] - media["format_start"]),
-                     "-t", (hi-lo)/1000, "-i", media["path"], "-map", f"0:{media['video_index']}",
-                     "-vf", "fps=5,scale=48:27,format=gray", "-f", "rawvideo", "-")
+    filters = "fps=5,scale=48:27,format=gray"
+    if a["kind"] == "gopro_max":
+        raw = cat.cfg.ff(*max_measurement_args(media, lo, hi, filters))
+    else:
+        raw = cat.cfg.ff("-ss", max(0, lo/1000 + media["start_s"] - media["format_start"]),
+                         "-t", (hi-lo)/1000, "-i", media["path"], "-map", f"0:{media['video_index']}",
+                         "-vf", filters, "-f", "rawvideo", "-")
     frames = np.frombuffer(raw, np.uint8).reshape((-1, 48*27)).astype(float) / 255
     sound = pcm(cat.cfg, a, lo, hi).astype(float) / 32768 if a["audio"] else []
     result = []
@@ -64,6 +76,8 @@ def sample_index_key(project, inv, vision):
     keys = [project, inv["id"], vision.key]
     if any(asset["kind"] == "flat" for asset in inv["assets"].values()):
         keys.append(vision.inference_key(["flat"]))
+    if any(asset["kind"] == "gopro_max" for asset in inv["assets"].values()):
+        keys.append(camera.MAX_PROJECTION)
     return digest(*keys)
 
 
@@ -134,7 +148,8 @@ def analyze(cat, project, inv=None, vision=None, windows=None, *, stopped=None):
                 failed += len(targets)
                 continue
             projection = digest("extract-v3", views, a["sha256"], a.get("proxy", {}).get("sha256"),
-                                [384, 216, 2, 2] if a["kind"] in ("x4", "equirect") else camera.size(a), 768)
+                                [384, 216, 2, 2] if a["kind"] in SPHERICAL_KINDS else camera.size(a), 768)
+            projection = camera.projection_key(a, projection)
             pending = {}
             for target in targets:
                 t, pts = camera.nearest(frames, target)
@@ -152,7 +167,7 @@ def analyze(cat, project, inv=None, vision=None, windows=None, *, stopped=None):
                 from .luna import LIMIT
                 batch = LIMIT
             else:
-                batch = 12 if a["kind"] in ("x4", "equirect") else 1
+                batch = 12 if a["kind"] in SPHERICAL_KINDS else 1
             if todo and vision.backend != "mock":
                 print(f"{aid} | {len(todo)} missing samples", file=sys.stderr, flush=True)
             for i in range(0, len(todo), batch):

@@ -21,7 +21,7 @@ LAYOUT = {
     "flat": ("Each image is an upright, ordinary frame called flat. The camera cannot look outside "
              "this rectangle. Describe the composition as filmed."),
 }
-LAYOUT["equirect"] = LAYOUT["x4"]
+LAYOUT["gopro_max"] = LAYOUT["equirect"] = LAYOUT["x4"]
 UNIT = dict(type="number", minimum=0, maximum=1)
 TAG = dict(type="string", pattern="^[a-z][a-z0-9_]{0,47}$")
 
@@ -65,9 +65,10 @@ def schema(kind, count, model=luna.MODEL):
 
 def key(a, model=luna.MODEL):
     kind = a["kind"]
-    return digest("perspective-2s-v1", kind, a["sha256"], a.get("proxy", {}).get("sha256"),
+    base = digest("perspective-2s-v1", kind, a["sha256"], a.get("proxy", {}).get("sha256"),
                   a["range"], model, luna.EFFORT, wording(model), LAYOUT[kind], ANGLES,
                   schema(kind, luna.LIMIT, model))
+    return camera.projection_key(a, base)
 
 
 def request(images, kind, views, *, send=None, model=luna.MODEL):

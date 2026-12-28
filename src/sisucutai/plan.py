@@ -5,7 +5,7 @@ import shutil
 import time
 
 from . import camera, providers, scout
-from .core import identifier, load, publish, require
+from .core import SPHERICAL_KINDS, identifier, load, publish, require
 
 BEATS = [
     {"landscape", "trees", "forest", "group", "mountain", "slope"},
@@ -66,7 +66,7 @@ def direct(project, edit, selection, assets):
                                    "Independent cut. Check action and sound through the shot.",
                             alternatives=[other["candidate_id"] for other,h,m in options
                                           if m and other is not c][:3], locked=False)
-                if kind in ("x4", "equirect"):
+                if kind in SPHERICAL_KINDS:
                     angle = camera.VIEWS[hit["view"] or c["proposed_view"]]
                     shot.update(keyframes=[dict(offset_ms=t, **angle) for t in (0, duration)], ease="smooth")
                 else:
@@ -81,7 +81,7 @@ def direct(project, edit, selection, assets):
                     merit += .10*(not guidance.get("review")) + .08*guidance.get("target_confidence", 0)
                     merit += .10*(i == 0 and mode in ("route", "scene", "follow"))
                     merit += .10*(i > 0 and mode in ("detail", "people", "action", "full_body"))
-                merit += .14*(not previous) + .18*(kind in ("x4", "equirect") and i == 1)
+                merit += .14*(not previous) + .18*(kind in SPHERICAL_KINDS and i == 1)
                 merit += .10*(kind == "flat" and i != 1) + .10*(i == 3 and bool(a["audio"]))
                 merit += .10*(i == 0 and a["width"] > a["height"])
                 next_states.append((value+merit, shots+[shot], missing))

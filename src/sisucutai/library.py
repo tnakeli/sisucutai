@@ -31,9 +31,10 @@ def roots_for(cat, project, sources, replace):
 
 
 def cache_key(asset, vision):
-    return digest("library-v1", story.VERSION, asset["sha256"], asset.get("proxy", {}).get("sha256"),
-                  asset["range"], camera.view_map(asset), vision.inference_key(camera.view_map(asset)),
-                  "extract-v3", 2000, 250)
+    key = digest("library-v1", story.VERSION, asset["sha256"], asset.get("proxy", {}).get("sha256"),
+                 asset["range"], camera.view_map(asset), vision.inference_key(camera.view_map(asset)),
+                 "extract-v3", 2000, 250)
+    return camera.projection_key(asset, key)
 
 
 def saved_key(cat, asset, vision):

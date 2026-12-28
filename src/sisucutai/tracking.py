@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 
 from . import camera, luna, providers, viewpoint
-from .core import ROOT, digest, require
+from .core import ROOT, SPHERICAL_KINDS, digest, require
 
 SIDE = 640
 FOV = 260
@@ -312,11 +312,12 @@ def stored(cat, a, choice):
 
 def option_key(project, a):
     # Keep editor overrides independent of the current inference schema.
-    source = mount_key(a) if a["kind"] in ("x4", "equirect") else digest(a["sha256"], a["range"])
+    source = mount_key(a) if a["kind"] in SPHERICAL_KINDS else digest(a["sha256"], a["range"])
     return project+"/"+source
 
 
 def legacy(cat, a, choice):
+    # The original tracking cache predates world-stabilised GoPro views.
     if a["kind"] in ("x4", "equirect"):
         return cat.get("tracking", digest("snow-1", mount_key(a), choice))
 
@@ -378,6 +379,8 @@ def split(a, labels, override):
 def measure(cat, a, signal, check):
     """Separate the physical measurements from the mounting and activity policy."""
     key = digest("motion-2", a["sha256"], a.get("proxy", a)["sha256"], a["range"], SIDE, FOV, signal)
+    key = camera.projection_key(a, key)
+    key = camera.preview_key(a, key)
     points = cat.get("motion", key)
     if points is not None:
         return points

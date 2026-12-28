@@ -4,22 +4,58 @@ from fractions import Fraction
 from functools import lru_cache
 from io import BytesIO
 import json
+import os
 from pathlib import Path
+import stat
 import tempfile
 
 from PIL import Image, ImageDraw, ImageOps
 
-from .core import digest, publish, require, run
+from .core import SPHERICAL_KINDS, digest, fingerprint, publish, require, run
 
 VIEWS = {f"v{i}": {"yaw": yaw, "pitch": -5, "roll": 0, "fov": 110}
          for i, yaw in enumerate((0, 90, 180, -90), 1)}
 FIT = {"mode": "fit", "rotation_applied": True}
 REC709 = "format=yuv420p,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709"
 EQUIRECT_PROJECTION = "equirect-projection-4"
+MAX_PROJECTION = "max-eac-world-cori-v1"
+
+
+def projection_key(asset, key):
+    """Keep earlier camera-relative MAX evidence out of world-space edits."""
+    return digest(key, MAX_PROJECTION) if asset.get("kind") == "gopro_max" else key
+
+
+def max_preview_source(a):
+    """Return the indexed companion and whether to suppress native sibling discovery."""
+    source = Path(a["path"])
+    siblings = {p for p in (source.with_suffix(".LRV"), source.with_suffix(".lrv")) if os.path.lexists(p)}
+    if not siblings:
+        return None, False
+    entry = a.get("max_lrv")
+    if entry and siblings == {Path(entry["path"])}:
+        candidate = Path(entry["path"])
+        try:
+            attributes = getattr(candidate.lstat(), "st_file_attributes", 0)
+            if (not attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT and not candidate.is_symlink()
+                    and candidate.is_file() and candidate.resolve().parent == source.parent.resolve()
+                    and fingerprint(candidate) == entry["quick"]):
+                return candidate, False
+        except OSError:
+            pass
+    # A companion appeared or changed since import. Re-index before trusting it.
+    return None, True
+
+
+def preview_key(a, key):
+    """Vary local preview pixels without invalidating completed observations or final renders."""
+    if a.get("kind") == "gopro_max" and a.get("max_lrv") and max_preview_source(a)[0]:
+        return digest(key, "max-lrv-v1", a["max_lrv"]["sha256"])
+    return key
 
 
 def view_map(a):
-    return VIEWS if a["kind"] in ("x4", "equirect") else {"flat": FIT}
+    return VIEWS if a["kind"] in SPHERICAL_KINDS else {"flat": FIT}
 
 
 def _probe_frames(cfg, path, video_index, start_s, start_pts, time_base, lo, hi, _source_id=None):
@@ -38,6 +74,12 @@ _stitched_frames = lru_cache(maxsize=4)(_probe_frames)
 
 
 def probe_frames(cfg, m, lo, hi):
+    if m.get("kind") == "gopro_max":
+        # MAX has two constant-rate tracks. Ignore any unpaired frame at the end.
+        period = 1 / Fraction(m["nominal_rate"])
+        ticks = period / Fraction(m["time_base"])
+        return [[ms, m["start_pts"] + round(i*ticks)] for i in range(m["paired_frames"])
+                if lo <= (ms := round(i * period * 1000)) < hi]
     args = (cfg, m["path"], m["video_index"], m["start_s"], m["start_pts"], m["time_base"], lo, hi)
     if m.get("kind") == "equirect":
         # A file can be replaced at the same path between imports.
@@ -103,7 +145,7 @@ def flat_frame(cfg, a, pts, frame=None):
 
 
 def recording_times(shot):
-    require(shot["kind"] in ("x4", "equirect"), "Flat clips cannot have camera keys.")
+    require(shot["kind"] in SPHERICAL_KINDS, "Flat clips cannot have camera keys.")
     return [dict(t=(shot["source_in_ms"] + k["offset_ms"]) / 1000,
                  **{p: k[p] for p in ("yaw", "pitch", "roll", "fov")},
                  **({"ease": "linear"} if shot.get("ease") == "linear" else {}))
@@ -168,8 +210,81 @@ def nvidia_clip(cfg, media, path, keys, size, original, *, lens_profile="auto"):
         "lens_profile": lens_profile}
 
 
+def max_native(cfg, a, command, path, keys, times, size, original):
+    """Keep the original MAX clock and attitude even when reframe360 selects LRV pixels."""
+    exe = cfg.tool("reframe360_max")
+    source = Path(a["path"])
+    require(source.suffix.lower() == ".360" and a["mapping"].get("projection") == "gopro_eac",
+            "Expected a verified GoPro MAX camera original.")
+    fps = float(Fraction(a["nominal_rate"]))
+    if command == "inspect-sphere":
+        require(times and all(a["range"][0] <= t < a["range"][1] for t in times),
+                "Expected absolute MAX inspection times within the recording.")
+        frames = [min(round(t*fps/1000), a["paired_frames"]-1) for t in times]
+        facts = json.loads(run([exe, "recording", "inspect", source, "--original", "--reference-frame", "world",
+                                "--frames", ",".join(map(str, frames)), "-o", path], 900))
+        require(facts.get("shown_frames") == frames and facts.get("camera") == "GoPro MAX"
+                and Path(facts["looked_at"]).resolve() == source.resolve() and path.is_file(),
+                "Unexpected MAX inspection source or frame numbers.")
+        return {"shown_at": facts["shown_at_s"], "swings": facts.get("swings", [])}
+
+    require(command in ("preview-reframe", "reframe-clip"), "Unsupported MAX operation.")
+    spec = shot_spec(a, keys, size, original)
+    spec["sound"] = "none"  # SisuCutAI mixes the original stereo track separately.
+    # Quantise the start once, on the same clock as reframe360's nearest_frame.
+    first = int(keys[0]["t"] * fps + 0.5)
+    count = min(spec["duration_frames"], a["paired_frames"] - first)
+    require(count > 0 and spec["duration_frames"] - count <= 1, "MAX shot exceeds paired frames.")
+    spec["duration_frames"] = count
+    spec["source_time_s"] = [dict(frame=f, value=(first+f)/fps, ease="linear") for f in (0, count)]
+    action = ["clip", "export"] if original else ["shot", "preview"]
+    options = []
+    if command == "preview-reframe":
+        require(times and not original and all(0 <= t <= (keys[-1]["t"]-keys[0]["t"])*1000+.01
+                                              for t in times), "Invalid MAX preview times.")
+        frames = [min(count-1, max(0, int((keys[0]["t"]+t/1000)*fps+.5)-first)) for t in times]
+        options = ["--frames", ",".join(map(str, frames))]
+    companion, force = (None, False) if original else max_preview_source(a)
+    # Earlier MAX builds only read originals and lack the preview override.
+    if force and b"--original" in run([exe, "shot", "preview", "--help"], 30):
+        options.append("--original")
+    with tempfile.TemporaryDirectory(dir=cfg.root) as tmp:
+        shot = Path(tmp)/"shot.json"
+        publish(shot, spec)
+        facts = json.loads(run([exe, *action, shot, *options, "--color-grade", "rec709", "-o", path],
+                               1800 if original else 900))
+    validation = facts.get("validation", {})
+    quality = facts.get("source_quality", "original" if original else None)
+    expected = source
+    if quality == "proxy":
+        require(not original and companion and max_preview_source(a)[0] == companion
+                and validation.get("recording"), "Unexpected MAX preview companion.")
+        expected = companion
+    require(path.is_file() and path.stat().st_size and facts.get("rendered_from")
+            and Path(facts["rendered_from"]) == expected
+            and Path(validation.get("recording", source)) == source
+            and validation.get("valid") and not facts.get("interpolated_frames"),
+            "Unexpected MAX source, interpolation or output.")
+    if original:
+        verified = facts.get("verification", {})
+        require(quality == "original" and not facts.get("is_preview")
+                and verified.get("verified") and verified.get("frame_count") == count
+                and (verified.get("width"), verified.get("height")) == size,
+                "MAX export failed verification.")
+    else:
+        require(facts.get("is_preview") and quality in ("original", "proxy")
+                and facts.get("start_frame") == 0 and facts.get("end_frame") == count,
+                "Expected a verified MAX preview.")
+    return dict(projection=MAX_PROJECTION, reference_frame="world", decoder="software", source_quality=quality,
+                verification=facts.get("verification"), is_preview=not original,
+                warnings=facts["validation"].get("warnings", []))
+
+
 def native(cfg, a, command, path, keys, times=(), *, size=(1280, 720), original=False, lens_profile="auto"):
-    require(a["kind"] in ("x4", "equirect") and a["mapping"]["verified"], "Unverified spherical input.")
+    require(a["kind"] in SPHERICAL_KINDS and a["mapping"]["verified"], "Unverified spherical input.")
+    if a["kind"] == "gopro_max":
+        require(lens_profile == "auto", "Explicit lens profiles apply only to X4 recordings.")
+        return max_native(cfg, a, command, path, keys, times, size, original)
     if a["kind"] == "equirect":
         require(lens_profile == "auto", "Explicit lens profiles apply only to X4 recordings.")
         from . import equirect

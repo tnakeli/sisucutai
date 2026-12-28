@@ -7,7 +7,7 @@ import math
 import re
 
 from . import camera, luna_worker, providers, recap, story, tiered, viewpoint
-from .core import digest, require
+from .core import SPHERICAL_KINDS, digest, require
 
 LIMIT = 5
 MIN_CONFIDENCE = .70
@@ -18,7 +18,7 @@ LAYOUT = {
            "overview below. The views are parts of the same scene."),
     "flat": "Each image is one upright frame. Do not assume a camera position outside the image."
 }
-LAYOUT["equirect"] = LAYOUT["x4"]
+LAYOUT["gopro_max"] = LAYOUT["equirect"] = LAYOUT["x4"]
 PROMPT = """
 Compare {count} ordered samples from ONE recording. Source times in milliseconds are {times}.
 {layout}
@@ -66,7 +66,7 @@ def instructions(model):
 
 def key(a, model=luna_worker.ASTRA):
     # Independent of the recording conversation so an upgrade cannot invalidate accepted observations.
-    return digest("recording-profile-v1", recap.signal_key(a), recap.FOV, a["kind"], LAYOUT[a["kind"]],
+    return digest("recording-profile-v1", recap.visual_key(a), recap.FOV, a["kind"], LAYOUT[a["kind"]],
                   model, EFFORT, instructions(model), schema(LIMIT), MIN_CONFIDENCE, "labelled-648x736")
 
 
@@ -114,7 +114,7 @@ def assess(client, images, kind, times, model=luna_worker.ASTRA):
     n = len(images)
     require(1 <= n <= LIMIT and n == len(times) and times == sorted(set(times)),
             "Invalid recording profile samples.")
-    if kind in ("x4", "equirect"):
+    if kind in SPHERICAL_KINDS:
         images = [tiered.sheet(im) for im in images]
     prompt = instructions(model).format(count=n, layout=LAYOUT[kind], times=times)
     data, usage = client.invoke(prompt, schema(n), images, thread=None, effort=EFFORT, model=model)

@@ -13,7 +13,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from . import camera, inventory, luna, providers, story, viewpoint
+from . import camera, inventory, luna, providers, scout, story, viewpoint
 from .core import ROOT, ScoutError, digest, publish, require
 
 PROMPT = (ROOT / "templates/recap-prompt.txt").read_text(encoding="utf-8-sig")
@@ -28,7 +28,7 @@ LAYOUT = {
            "Use it for context. Choose one horizon view for framing."),
     "flat": viewpoint.LAYOUT["flat"]
 }
-LAYOUT["equirect"] = LAYOUT["x4"]
+LAYOUT["gopro_max"] = LAYOUT["equirect"] = LAYOUT["x4"]
 
 
 def shape(kind, n):
@@ -48,6 +48,11 @@ def signal_key(a):
     return digest(VERSION, a["sha256"], a.get("proxy", {}).get("sha256"), a["range"], STEP)
 
 
+def visual_key(a):
+    """Reuse raw motion and audio but keep world-space views separate from earlier MAX views."""
+    return camera.projection_key(a, signal_key(a))
+
+
 def signals(cat, a):
     """Measure sudden local contrast loss, motion and sound every 200 ms, including between visual samples."""
     key = signal_key(a)
@@ -56,16 +61,27 @@ def signals(cat, a):
         return cached
     m = a.get("proxy", a)
     lo, hi = a["range"]
-    args = ["-ss", lo/1000, "-i", m["path"], "-t", (hi-lo)/1000, "-map", f"0:{m['video_index']}",
-            "-vf", f"fps={1000//STEP},scale=128:64:flags=fast_bilinear,format=gray", "-f", "rawvideo", "-"]
-    try:
-        raw = cat.cfg.ff("-hwaccel", "cuda", *args)
-    except ScoutError:
-        raw = cat.cfg.ff(*args)
+    filters = f"fps={1000//STEP},scale=128:64:flags=fast_bilinear,format=gray"
+
+    def decode(start, end):
+        if a["kind"] == "gopro_max":
+            args = scout.max_measurement_args(m, start, end, filters)
+        else:
+            args = ["-ss", start/1000, "-i", m["path"], "-t", (end-start)/1000, "-map", f"0:{m['video_index']}",
+                    "-vf", filters, "-f", "rawvideo", "-"]
+        try:
+            return cat.cfg.ff("-hwaccel", "cuda", *args)
+        except ScoutError:
+            return cat.cfg.ff(*args)
+
+    if a["kind"] == "gopro_max" and hi-lo > 120_000:
+        raw = b"".join(decode(t, min(t + 120_000, hi)) for t in range(lo, hi, 120_000))
+    else:
+        raw = decode(lo, hi)
     pixels = np.frombuffer(raw, np.uint8).reshape(-1, 64, 128)
     n = len(pixels)
     require(n and abs(n*STEP - (hi-lo)) < 500, "Incomplete video scan.")
-    # Only numerical statistics use raw proxy tiles. Vision always gets a projected view.
+    # Only numerical statistics use the raw strips or proxy tiles. Vision gets a projected view.
     blocks = pixels.reshape(n, 4, 16, 8, 16).transpose(0, 1, 3, 2, 4).reshape(n, 32, 256)
     contrast = blocks.std(axis=2)
     bright = blocks.mean(axis=2)
@@ -152,7 +168,8 @@ def tiles(path, n, width, height):
 
 
 def projected(cat, a, times):
-    key = digest(signal_key(a), times, FOV, "world-nadir")
+    key = digest(visual_key(a), times, FOV, "world-nadir")
+    key = camera.preview_key(a, key)
     folder = cat.cfg.root/"cache"/"recap"/key[:2]/key
     folder.mkdir(parents=True, exist_ok=True)
     if a["kind"] == "flat":
@@ -180,7 +197,7 @@ def observe(images, kind, *, send=None):
 
 def batch_key(a, times, model=luna.MODEL):
     kind = a["kind"]
-    return digest(signal_key(a), times, FOV, PROMPT, LAYOUT[kind], shape(kind, len(times)), model, luna.EFFORT)
+    return digest(visual_key(a), times, FOV, PROMPT, LAYOUT[kind], shape(kind, len(times)), model, luna.EFFORT)
 
 
 def saved_batch(cat, a, times):
