@@ -59,15 +59,16 @@ The last command fills in results for footage imported with an earlier version. 
 | `surge` | Strong horizontal acceleration: a launch, braking or a fast corner | `peak_g`, `speed_change_kmh` |
 | `action` | The most energetic riding. Large snow clouds often fall here. | `score` |
 | `still` | At least four seconds with a steady camera | length |
-| `shout` | A loud, high-pitched voice | `pitch_hz`, `above_db` |
+| `shout` | A loud, high-pitched sound or a shout identified by the sound model | `evidence`, `pitch_hz`, `above_db`, `model_score` when available |
 | `laughter` | Laughter according to the optional sound model from `setup.ps1 -Audio` | `model_score` |
 
 - All results are estimates. Look and listen before choosing a cut. A swinging pole can resemble air time, and a radio voice can resemble a shout.
 - A score of 1 is the detection threshold of that kind. Compare scores only within one kind. A list without `--kind` takes the best of each kind in turn.
+- Shout searches rank matches with both pitch and sound model evidence first, then model-only and pitch-only matches. Scores order results within each group. If the optional model fails to load, import reports `sound_model` in `failed` and continues with pitch alone. Run `moments --update` after repairing the model.
 - The sensor has no direction of travel. It cannot tell braking from acceleration or a corner, and it cannot measure speed, snow depth or snow quality. Turn rhythm and walking could not be recognised reliably in tests with real ski footage.
 - Times use the original video clock. Sensor and sound events agreed within about two video frames in the X4 test recordings.
 - `recap --query jump` also returns matching sensor and sound moments in a separate `moments` list.
-- A new general analysis takes extra samples at jumps, impacts and voices, at most two per 36 seconds. Recordings analysed earlier keep their samples and need no new model calls.
+- A new general analysis takes up to two extra samples per 36 seconds at jumps, impacts and voices. Shouts supported by both detectors come first. Pitch alone has the lowest priority. Cues less than 450 ms apart share one sample. Recordings analysed earlier keep their samples and need no new model calls.
 
 Results belong to the content of the recording, so other projects and edits reuse them. The `detections` table stores the origin of every run: recording hash, detector and version, measured signal, sound model, thresholds, analysed range and time. The `moments` table refers to it. A changed detector adds a new run and keeps the earlier one as history. See [the catalogue tables](USAGE.md#catalogue-tables).
 

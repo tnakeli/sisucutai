@@ -171,7 +171,7 @@ def coarse(rows, lo, hi, sounds, cues=()):
             picked.update(local)
             continue
         def add(t):
-            if all(abs(t-other) >= 450 for other in local):
+            if all(abs(t-other) >= moments.MIN_CUE_GAP_MS for other in local):
                 local.add(t)
         motion = np.array([r["motion"] for r in block])
         changes = np.abs(np.diff(motion, prepend=motion[0]))

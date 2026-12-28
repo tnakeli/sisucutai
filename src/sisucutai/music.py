@@ -7,7 +7,7 @@ import numpy as np
 from .core import digest, require
 from .inventory import file_hash
 
-VERSION = "1"
+VERSION = "2"
 RATE, SIZE, HOP = 22050, 1024, 256
 FPS = RATE/HOP
 
@@ -106,13 +106,14 @@ def downbeat(bands, freqs, beats, per_bar):
     return int(order[0]), round(float(scores[order[0]]-scores[order[1]]), 2) if per_bar > 1 else 0.
 
 
-def sections(bands, bars, end):
+def sections(bands, bars, end, shift=0):
     """Split at clear changes between neighbouring groups of bars. Levels are relative to the loudest."""
-    bars = bars[bars < min(end, len(bands)/FPS)-.1]
-    edges = [*bars, end]
+    bars = bars[bars < min(end, len(bands)/FPS+shift)-.1]
     if len(bars) < 2:
         return []
-    rows = np.array([bands[int(a*FPS):max(int(a*FPS)+1, int(b*FPS))].mean(axis=0) for a, b in zip(edges, edges[1:])])
+    # Only the spectrum uses the window offset. Report sections on the music clock.
+    edges = np.clip(((np.r_[bars, end]-shift)*FPS).astype(int), 0, len(bands))
+    rows = np.array([bands[a:max(a+1, b)].mean(axis=0) for a, b in zip(edges, edges[1:])])
     level = np.array([10*np.log10((10**(r/10)).sum()) for r in rows])
     change = np.zeros(len(rows))
     for i in range(2, len(rows)-1):
@@ -134,11 +135,12 @@ def sections(bands, bars, end):
 
 def measure(samples, bpm=None, beats_per_bar=4, first_downbeat=None):
     require(len(samples) >= 8*RATE, "Use a music file of at least eight seconds.")
+    length = len(samples)/RATE
+    require(first_downbeat is None or 0 <= first_downbeat < length, "The first downbeat must be inside the track.")
     bands, freqs = spectrum(samples)
     onset = onsets(bands)
     require(onset.max() > 0, "No clear beat found.", "Use lengths in seconds.")
     speed = tempo(onset, bpm)
-    length = len(samples)/RATE
     # An attack registers once it is well inside the analysis window. Calibrated with synthetic clicks.
     shift = SIZE/2/RATE+.009
     beats, constant, ambiguous = steady(track(onset, speed), speed, length-shift, onset)
@@ -156,7 +158,7 @@ def measure(samples, bpm=None, beats_per_bar=4, first_downbeat=None):
                 half_beat_ambiguous=ambiguous and first_downbeat is None,
                 bar_s=round(60/speed*beats_per_bar, 4), first_downbeat_s=round(float(bars[0]), 3),
                 downbeat_margin=margin, beats=np.round(beats, 4).tolist(), downbeats=np.round(bars, 4).tolist(),
-                sections=sections(bands, bars-shift, length-shift))
+                sections=sections(bands, bars, length, shift))
 
 
 def analyze(cat, name, bpm=None, beats_per_bar=4, first_downbeat=None):

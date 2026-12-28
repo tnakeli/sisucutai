@@ -225,7 +225,8 @@ def dispatch(cat, args):
     cat.source(p)
     if cmd == "vision":
         return providers.command(cat, p, args.use)
-    auto = providers.resolve(cat, p, work=cmd in ("analyze", "framing"))
+    pilot_refine = cmd == "select" and args.refine and not cat.get("roots", p)
+    auto = providers.resolve(cat, p, work=cmd in ("analyze", "framing") or pilot_refine)
     if cmd == "feedback":
         from . import feedback
         return feedback.command(cat, args)

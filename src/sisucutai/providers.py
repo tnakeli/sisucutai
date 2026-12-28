@@ -83,10 +83,10 @@ def settle(cat, project, found):
         return saved["service"]
     if len(found) > 1 and os.environ.get("CLAUDECODE") == "1":
         return None
-    name = saved.get("service", "codex")
-    if found and name not in found:
-        name = found[0]
-    if found and name != saved.get("service"):
+    if not found:
+        return saved.get("service", "codex")
+    name = "codex" if "codex" in found else found[0]
+    if name != saved.get("service"):
         cat.put("vision_service", project, dict(service=name, chosen=False))
     return name
 
@@ -129,9 +129,10 @@ def command(cat, project, use=None):
                 "Set backend = 'auto' under [vision] to choose per project.")
         cat.put("vision_service", project, {} if use == "ask" else dict(service=use, chosen=True))
     found = ready()
+    name = settle(cat, project, found) if auto else backend
     saved = cat.get("vision_service", project, {})
-    info = dict(project=project, backend=backend, service=saved.get("service") if auto else backend,
+    info = dict(project=project, backend=backend, service=name,
                 chosen=saved.get("chosen", False) if auto else True, services=describe(cat.cfg, found))
-    if auto and not settle(cat, project, found):
+    if not name:
         info["vision_question"] = dict(question=QUESTION, hint=HINT)
     return info

@@ -177,11 +177,11 @@ def infer(cat, a, usage, check):
     """Reuse complete batches on retry, including when another edit overrides the mount."""
     from .scout import midpoints
     service = providers.service(cat.cfg)
-    source = key(a, service.model)
-    result_key = digest(source, "tail-context-v2")
-    ready = cat.get("viewpoints", result_key)
-    if ready:
-        return ready
+    sources = [key(a, model) for model in providers.models(cat)]
+    for source in sources:
+        ready = cat.get("viewpoints", digest(source, "tail-context-v2"))
+        if ready:
+            return ready
     frames = camera.presentation(cat, a)
     samples = sorted({tuple(camera.nearest(frames, t)) for t in midpoints(*a["range"])})
     engine = service.engine(cat)
@@ -197,20 +197,22 @@ def infer(cat, a, usage, check):
     def groups():
         for batch, extra in batches(samples):
             check()
-            rows = [dict(t=t, id=digest(source, batch, pts), asset_id=a["asset_id"],
-                         context=j < extra, kind=a["kind"], views=camera.view_map(a))
-                    for j, (t, pts) in enumerate(batch)]
-            existing = [cat.get("viewpoint_sample", row["id"]) for row in rows[extra:]]
-            if all(existing):
-                observations.update((row["t"], item) for row, item in zip(rows[extra:], existing))
-                continue
-            images = sheets(cat.cfg, a, batch)
-            require(len(images) == len(rows), "Incomplete viewpoint projection.")
-            yield rows, images
+            for source in sources:
+                existing = [cat.get("viewpoint_sample", digest(source, batch, pts)) for _, pts in batch[extra:]]
+                if all(existing):
+                    observations.update((t, item) for (t, _), item in zip(batch[extra:], existing))
+                    break
+            else:
+                rows = [dict(t=t, id=digest(sources[0], batch, pts), asset_id=a["asset_id"],
+                             context=j < extra, kind=a["kind"], views=camera.view_map(a))
+                        for j, (t, pts) in enumerate(batch)]
+                images = sheets(cat.cfg, a, batch)
+                require(len(images) == len(rows), "Incomplete viewpoint projection.")
+                yield rows, images
 
     look = request if service.model == luna.MODEL else partial(request, model=service.model)
     engine.process(groups(), save, request_fn=look)
     check()
     result = [dict(t=t, **observations[t]) for t, _ in samples]
-    cat.put("viewpoints", result_key, result)
+    cat.put("viewpoints", digest(sources[0], "tail-context-v2"), result)
     return result

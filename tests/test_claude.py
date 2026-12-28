@@ -10,7 +10,7 @@ from PIL import Image
 import pytest
 
 from sisucutai import (adaptive, camera, claude, cli, luna, luna_worker, providers, recap, recording_context, story,
-                       tiered, tracking, viewpoint, vision)
+                       scout, tiered, tracking, viewpoint, vision)
 from sisucutai import library as dense
 from sisucutai.core import Catalog, Config, ROOT, ScoutError
 
@@ -275,6 +275,31 @@ def test_only_ask_when_claude_directs_and_both_are_signed_in(library, monkeypatc
     cat.cfg.vision["backend"] = "codex"
     with pytest.raises(ScoutError, match="fixed"):
         providers.command(cat, "p", "claude")
+
+
+def test_automatic_service_tracks_sign_ins_until_the_editor_chooses(library, monkeypatch):
+    cat, _ = library
+    signed_in(monkeypatch, "claude", claude_code=False)
+    assert providers.command(cat, "p")["service"] == "claude"
+    signed_in(monkeypatch, "claude", "codex", claude_code=False)
+    providers.resolve(cat, "p", work=True)
+    assert cat.cfg.vision["backend"] == "codex"
+    cat.cfg.vision["backend"] = "auto"
+    assert providers.command(cat, "p", "claude")["chosen"]
+    assert providers.command(cat, "p")["service"] == "claude"
+    assert providers.command(cat, "p", "ask")["service"] == "codex"
+
+
+def test_pilot_refinement_asks_before_image_work(library, monkeypatch):
+    cat, _ = library
+    signed_in(monkeypatch, "claude", "codex")
+    cat.put("roots", "p", [])
+    monkeypatch.setattr(scout, "select", lambda *args: args[-1])
+    args = ["select", "--project", "p", "--edit", "demo", "--brief", "test"]
+    with pytest.raises(ScoutError) as err:
+        cli.dispatch(cat, cli.parser().parse_args([*args, "--refine"]))
+    assert err.value.code == "VISION_CHOICE"
+    assert cli.dispatch(cat, cli.parser().parse_args(args)) is False
 
 
 def test_command_line_stops_before_any_image(library, monkeypatch):

@@ -23,6 +23,7 @@ WORDS = {"jump": "jump", "jumps": "jump", "jumping": "jump", "airborne": "jump",
          "braking": "surge", "brake": "surge", "acceleration": "surge", "deceleration": "surge",
          "compression": "g_force"}
 WORKERS = 4
+MIN_CUE_GAP_MS = 450
 
 
 DETECTORS = {"motion": motion, "voices": voices}
@@ -112,13 +113,22 @@ def update(cat, project, asset=None, tick=None):
 
     installed = audio.status(cat.cfg)["yamnet"]
     pending = [a for a in assets if a.get("audio") and not current(cat, a, "voices", installed)]
-    model, identity = sound_model(cat.cfg) if pending else (None, "")
     queue = []
     for a in pending:
         if available(a):
             queue.append(a)
         else:
             problem(a, "sound", ScoutError("OFFLINE", online[a["asset_id"]]))
+    model, identity = None, ""
+    if queue and installed:
+        try:
+            model, identity = sound_model(cat.cfg)
+        except Exception as exc:
+            # A broken optional model must not block import or repeat pitch-only work.
+            installed = False
+            for a in queue:
+                problem(a, "sound_model", exc)
+            queue = [a for a in queue if not current(cat, a, "voices")]
     pool = ThreadPoolExecutor(WORKERS)
     try:
         tasks = [(a, pool.submit(voices.analyze, cat.cfg, a, model)) for a in queue]
@@ -153,8 +163,16 @@ def events(cat, a):
     return sorted(out, key=lambda e: (e["start_ms"], e["kind"]))
 
 
+def priority(event):
+    """Prefer corroborated shouts. A loud pitched sound alone can be radio speech or a whistle."""
+    evidence = event.get("evidence", [])
+    if event["kind"] == "shout" and "pitch" in evidence:
+        return (0 if "sound_model" in evidence else 2), -event["score"]
+    return 1, -event["score"]
+
+
 def search(cat, project, kinds=(), asset=None, limit=20):
-    """List the strongest moments first. A score of 1 is the detection threshold of that kind.
+    """List the best supported moments first. A score of 1 is the detection threshold of that kind.
 
     Scores of different kinds are not comparable. A mixed list takes the best of each kind in turn.
     """
@@ -163,18 +181,19 @@ def search(cat, project, kinds=(), asset=None, limit=20):
     require(inv and (not asset or asset in inv["assets"]), "Unknown recording or inventory.")
     require(1 <= limit <= 500, "Choose a limit from 1 to 500.")
     used = published.ranges(cat)
+    installed = audio.status(cat.cfg)["yamnet"]
     rows, pending = [], 0
     for number, a in enumerate(ordered(inv), 1):
         if asset and asset != a["asset_id"]:
             continue
         pending += (a["kind"] in motion.READERS and not current(cat, a, "motion") or
-                    bool(a.get("audio")) and not current(cat, a, "voices"))
+                    bool(a.get("audio")) and not current(cat, a, "voices", installed))
         for e in events(cat, a):
             if not kinds or e["kind"] in kinds:
                 names = published.names(used, a, e["start_ms"], e["end_ms"])
                 rows.append(dict(e, asset_id=a["asset_id"], number=number,
                                  **({"published_in": names} if names else {})))
-    rows.sort(key=lambda e: (-e["score"], e["number"], e["start_ms"]))
+    rows.sort(key=lambda e: (priority(e), e["number"], e["start_ms"]))
     counts, order = Counter(), []
     for e in rows:
         order.append((counts[e["kind"]], KINDS.index(e["kind"])))
@@ -191,10 +210,16 @@ def requested(query):
 
 def cues(cat, a, limit=2):
     """Return times worth an extra look in a new visual analysis, at most two per 36 seconds."""
-    lo = a["range"][0]
-    blocks = {}
-    for e in events(cat, a):
-        if e["kind"] in ("jump", "impact", "shout", "laughter"):
-            blocks.setdefault((e["start_ms"]-lo)//36000, []).append(e)
-    return sorted((e["start_ms"]+e["end_ms"])//2 for rows in blocks.values()
-                  for e in sorted(rows, key=lambda e: -e["score"])[:limit])
+    lo, hi = a["range"]
+    blocks = Counter()
+    picked = []
+    for e in sorted(events(cat, a), key=priority):
+        if e["kind"] not in ("jump", "impact", "shout", "laughter"):
+            continue
+        t = (max(lo, e["start_ms"])+min(hi, e["end_ms"]))//2
+        block = (t-lo)//36000
+        # A shout and a laugh can describe the same sound. The visual pass skips samples this close.
+        if blocks[block] < limit and all(abs(t-other) >= MIN_CUE_GAP_MS for other in picked):
+            picked.append(t)
+            blocks[block] += 1
+    return sorted(picked)

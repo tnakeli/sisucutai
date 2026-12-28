@@ -7,7 +7,7 @@ import sys
 import pytest
 from PIL import Image
 
-from sisucutai import camera, inventory, library, luna, scout, story, viewpoint, vision
+from sisucutai import camera, claude, inventory, library, luna, scout, story, viewpoint, vision
 from sisucutai.core import Catalog, Config, ROOT, ScoutError, load
 
 
@@ -280,33 +280,61 @@ def test_summary_evidence_bounded_and_invalid_timestamp_rejected(monkeypatch):
         story.summarise(type("Engine", (), dict(backend="codex", check=lambda: None)), rows)
 
 
-def test_service_failure_resumes_only_missing_batches(archive, monkeypatch):
+@pytest.mark.parametrize("stage, resume, hits", [
+    ("coarse", "codex", 12), ("coarse", "claude", 12),
+    ("framing", "claude", 65), ("refine", "claude", 65+12),
+])
+def test_service_failure_resumes_only_missing_batches(archive, monkeypatch, stage, resume, hits):
     cat, _, b = archive
     cat.cfg.vision.update(backend="codex", workers=1)
     cat.cfg.settings["privacy"]["allow_codex_images"] = True
     monkeypatch.setattr(luna, "available", lambda: True)
     library.index(cat, "p", [b])
     seen = []
+    camera_request = viewpoint.request
+    summaries = []
 
-    def request(images, kind, views, context=None):
-        seen.append(len(images))
-        if len(seen) == 2:
+    def interrupt(part, images):
+        if part == stage:
+            seen.append(len(images))
+        if part == stage and len(seen) == 2:
             raise ScoutError("CODEX_FAILED", "Limit reached.")
+
+    def framing(images, kind, views, **kwargs):
+        interrupt("framing", images)
+        return camera_request(images, kind, views)
+
+    def request(images, kind, views, context=None, **kwargs):
+        interrupt("refine" if context else "coarse", images)
         return [vision.fixture(1000, views) for _ in images], dict(
             count=len(images), input_tokens=3, cached_input_tokens=0, output_tokens=2)
 
+    def summarise(v, rows):
+        summaries.append(v.backend)
+        rows = sorted(rows, key=lambda row: row["t"])
+        return dict(synopsis="Test.", people=[], environment=[], activities=[], uncertainties=[],
+                    events=[dict(time_ms=rows[i]["t"], label="test", evidence="test") for i in (0, 10)]), {}
+
+    monkeypatch.setattr(viewpoint, "request", framing)
     monkeypatch.setattr(luna, "request", request)
-    monkeypatch.setattr(story, "summarise", lambda v, rows: (dict(
-        synopsis="Test.", people=[], environment=[], activities=[], uncertainties=[],
-        events=[dict(time_ms=rows[0]["t"], label="test", evidence="test")]), {}))
+    monkeypatch.setattr(story, "summarise", summarise)
     with pytest.raises(ScoutError, match="Limit reached"):
         library.Queue(cat, "p").run()
     assert library.status(cat, "p")["job"]["state"] == "failed"
     assert seen == [12, 12]
+    cat.cfg.vision.update(backend=resume)
+    cat.cfg.settings["privacy"]["allow_claude_images"] = True
+    monkeypatch.setattr(claude, "available", lambda: True)
     with cat.job("p", "analyze"):
         result = library.Queue(cat, "p").run(limit=1)
-    assert result["job"]["cache_hits"] == 12 and result["ready"] == 1
-    assert result["usage"]["images"] == 65 + 12 + 68  # Six viewpoint batches with three context images.
+    assert result["job"]["cache_hits"] == hits and result["ready"] == 1
+    assert result["usage"]["images"] == 65 + 24 + 68  # Six viewpoint batches with three context images.
+    assert summaries == ["codex" if stage == "refine" else resume]
+    key = next(r[1] for r in library.rows_for(cat, "p") if r[2] == "ready")
+    samples = cat.get("analysis", key)["samples"]
+    assert len(set(samples)) == 65+24
+    assert sum(cat.get("observations", k)["backend"] == "codex" for k in samples) == (
+        hits if resume == "claude" else len(samples))
 
 
 def test_real_cli_synthetic_tree_and_offline_reuse(tmp_path):

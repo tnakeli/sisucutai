@@ -4,7 +4,7 @@ from PIL import Image
 import pytest
 
 from sisucutai import cli, cutcheck, equirect, feedback, film, finish, music
-from sisucutai.core import Catalog, Config, ROOT, ScoutError, publish
+from sisucutai.core import Catalog, Config, ROOT, ScoutError, encode, publish
 
 
 def clicks(bpm=120, seconds=40, first=.5, seed=1):
@@ -31,6 +31,17 @@ def test_beats_and_bars_match_a_known_click_track(bpm):
     assert max(abs(found-t).min() for t in beats) < .02
     moved = music.measure(samples, first_downbeat=.5+60/bpm)
     assert abs(moved["first_downbeat_s"]-.5-60/bpm) < .001
+
+
+@pytest.mark.parametrize("first", [0, .5])
+def test_sections_use_the_music_clock_at_the_start_of_the_track(first):
+    samples, _ = clicks()
+    grid = music.measure(samples, first_downbeat=first)
+    assert grid["sections"][0]["start_s"] == grid["first_downbeat_s"] == first
+    assert all(np.isfinite(s["level_db"]) for s in grid["sections"])
+    encode(grid)
+    with pytest.raises(ScoutError, match="inside the track"):
+        music.measure(samples, first_downbeat=40)
 
 
 def test_bar_lengths_land_on_beats_across_a_music_splice(tmp_path, monkeypatch):
@@ -64,6 +75,15 @@ def test_manual_keys_flow_without_stops_overshoot_or_a_seam():
     assert yaw.max() <= 230.001 and pitch.max() <= -9.999
     seam = np.array(film.flow([[0, 170, 0, 90], [1, -170, 0, 90], [2, -150, 0, 90]]))
     assert np.all(np.diff(seam[:, 1]) > 0) and seam[-1, 1] == 210
+
+
+def test_flow_keeps_short_moves_and_all_64_manual_keys():
+    keys = [[0, 0, 0, 120], [1, 0, 0, 120], [1.2, 15, -5, 80], [1.5, 0, 0, 120], [30, 0, 0, 120]]
+    rows = film.flow(keys)
+    assert all(k in rows for k in keys)
+    assert len(rows) == 61 and np.all(np.diff(np.array(rows)[:, 0]) > 0)
+    full = [[i, i, 0, 120] for i in range(64)]
+    assert film.flow(full) == full
 
 
 def test_plan_flows_by_default_and_can_step(tmp_path, monkeypatch):

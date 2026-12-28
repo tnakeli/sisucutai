@@ -56,9 +56,14 @@ def flow(keys):
     through a key, hold still between equal keys and never swing past a requested angle.
     """
     at = np.array([k[0] for k in keys], float)
-    x = np.linspace(0, at[-1], min(61, max(len(keys), round(at[-1]/.08)+1)))
-    index = np.clip(np.searchsorted(at, x, "right")-1, 0, len(at)-2)
     step = np.diff(at)
+    # Keep every requested time. Spend the remaining samples on the widest gaps.
+    parts = np.ones(len(step), dtype=int)
+    for _ in range(min(61, round(at[-1]/.08)+1)-len(keys)):
+        parts[np.argmax(step/parts)] += 1
+    spans = [np.linspace(a, b, n, endpoint=False) for a, b, n in zip(at, at[1:], parts)]
+    x = np.concatenate([*spans, at[-1:]])
+    index = np.clip(np.searchsorted(at, x, "right")-1, 0, len(at)-2)
     h, u = step[index], (x-at[index])/step[index]
     out = [x]
     for column in (1, 2, 3):
@@ -74,9 +79,11 @@ def flow(keys):
                 slope[i] = (p+q)/(p/a+q/b)
         out.append((2*u**3-3*u**2+1)*v[index]+(u**3-2*u**2+u)*h*slope[index]
                    +(3*u**2-2*u**3)*v[index+1]+(u**3-u**2)*h*slope[index+1])
-    rows = np.round(np.array(out).T, 3).tolist()
-    rows[-1][0] = keys[-1][0]
-    return rows
+    rows = np.array(out).T
+    rounded = np.round(rows, 3)
+    manual = np.r_[0, np.cumsum(parts)]
+    rounded[manual] = rows[manual]
+    return rounded.tolist()
 
 
 def steer(shot, portrait, points):

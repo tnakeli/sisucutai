@@ -27,7 +27,7 @@ With `backend = 'auto'` under `[vision]`, the CLI uses the service that is signe
 
 The first command shows the current choice, sign-ins and permissions. The last one forgets the answer. Outside Claude Code, Codex is used when both are signed in and no answer is saved. Set `backend = 'codex'` or `'claude'` to fix one service for every project. A saved answer stays valid if you sign out of that service. Analysis then stops with `MODEL_OFFLINE` until you sign in or choose again.
 
-A change affects new images only. Accepted observations, event checks and recording profiles from both services are read together, and only missing samples are sent. Each service continues its own conversations. The pilot keeps separate results for each service.
+A change affects new images only. Accepted observations, event checks and recording profiles from both services are read together. An interrupted dense pass reuses matching samples, complete camera batches and the recording summary. A change to the summary or camera hints can require new detail samples. Each service continues its own conversations. The pilot keeps separate observation sets for each service. Its `select --refine` command checks the service choice before requesting new images.
 
 See [NVIDIA settings](TRIP-EDITS.md#optional-nvidia-rendering) to configure accelerated video processing.
 

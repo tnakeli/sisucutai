@@ -209,6 +209,40 @@ def test_results_keep_their_origin_and_are_shared_between_projects(library, monk
     assert cat.db.execute("SELECT count(*) FROM detections WHERE detector='motion'").fetchone() == (2,)
 
 
+def test_broken_sound_model_keeps_pitch_and_retries_only_the_upgrade(library, monkeypatch):
+    cat, a = library
+    monkeypatch.setattr(audio, "status", lambda cfg: dict(yamnet=True))
+
+    def broken(cfg):
+        raise RuntimeError("Cannot load model")
+
+    monkeypatch.setattr(moments, "sound_model", broken)
+    result = moments.update(cat, "p", "x4-a")
+    assert result["failed"] == [dict(asset_id="x4-a", part="sound_model", reason="RuntimeError")]
+    assert not result["sound_model"] and result["counts"]["shout"] and result["counts"]["jump"]
+    assert moments.search(cat, "p", asset="x4-a")["recordings_pending"] == 1
+    assert moments.update(cat, "p", "x4-a")["computed"] == {}
+    monkeypatch.setattr(moments, "sound_model", lambda cfg: (object(), "fixed"))
+    monkeypatch.setattr(voices, "analyze", lambda cfg, a, model: [])
+    assert moments.update(cat, "p", "x4-a")["computed"] == dict(sound=1)
+    assert moments.latest(cat, a, "voices")["model"] == "fixed"
+    assert not moments.search(cat, "p", asset="x4-a")["recordings_pending"]
+
+
+def test_shout_evidence_affects_ranking_and_distinct_cues_without_losing_hits(library):
+    cat, a = library
+    moments.save(cat, a, "voices", "camera sound", [
+        dict(kind="shout", start_ms=1000, end_ms=1500, score=7, evidence=["pitch"]),
+        dict(kind="shout", start_ms=3000, end_ms=4000, score=2, evidence=["pitch", "sound_model"]),
+        dict(kind="laughter", start_ms=2800, end_ms=3700, score=3, evidence=["sound_model"]),
+    ], "test")
+    moments.save(cat, a, "motion", "sensor", [dict(kind="jump", start_ms=7000, end_ms=7300, score=1.5)])
+    shouts = moments.search(cat, "p", ["shout"])["items"]
+    assert [s["start_ms"] for s in shouts] == [3000, 1000]
+    assert moments.search(cat, "p", ["laughter"])["counts"] == {"laughter": 1}
+    assert moments.cues(cat, a) == [3500, 7150]
+
+
 def test_sensor_problem_does_not_stop_the_import(library, monkeypatch):
     cat, a = library
     monkeypatch.setattr(motion, "READERS", {"x4": (lambda path: 1/0,)})

@@ -275,9 +275,9 @@ class Queue:
             return
         self.update(asset_id=aid, stage="coarse", recording_started=time.time())
         inv = dict(id=key, assets={aid: asset})
-        vision = scout.engine(cat)
+        vision, *others = providers.engines(cat) if providers.service(cat.cfg) else [scout.engine(cat)]
         vision.progress = self.usage
-        coarse = scout.analyze(cat, project, inv, vision, stopped=self.stopped)
+        coarse = scout.analyze(cat, project, inv, vision, stopped=self.stopped, alternatives=others)
         self.job["cache_hits"] += coarse["cache_hits"]
         samples = cat.get("samples", scout.sample_index_key(project, inv, vision), {})
         self.state(aid, "running", coarse["sample_count"]-coarse["failed_count"]
@@ -294,7 +294,8 @@ class Queue:
             for row in rows:
                 row["camera"] = tracking.hint(track, row["t"])
         self.update(stage="summary")
-        summary = cat.get("recording_story", key)
+        story_keys = [key, *(cache_key(asset, other) for other in others)]
+        summary = next((s for k in story_keys if (s := cat.get("recording_story", k))), None)
         if not summary:
             summary, usage = story.summarise(vision, rows)
             cat.put("recording_story", key, summary)
@@ -306,14 +307,16 @@ class Queue:
         if spans:
             self.update(stage="refine")
             detail = scout.engine(cat)
-            detail.context = story.context(summary)
+            context = story.context(summary)
+            # A different story or camera hint changes the request, even at the same timestamp.
+            hints = [r["camera"] for r in rows] if track else None
+            for engine in (detail, *others):
+                engine.key = digest(engine.key, context, hints) if track else digest(engine.key, context)
+            detail.context = context
             if track:
                 detail.camera_hint = lambda t: tracking.hint(track, t)
-                detail.key = digest(detail.key, detail.context, [r["camera"] for r in rows])
-            else:
-                detail.key = digest(detail.key, detail.context)
             detail.progress = self.usage
-            result = scout.analyze(cat, project, inv, detail, {aid: spans}, stopped=self.stopped)
+            result = scout.analyze(cat, project, inv, detail, {aid: spans}, stopped=self.stopped, alternatives=others)
             self.job["cache_hits"] += result["cache_hits"]
             self.check()
             require(not result["failed_count"], "Detail extraction failed.", code="SAMPLE_FAILED")
